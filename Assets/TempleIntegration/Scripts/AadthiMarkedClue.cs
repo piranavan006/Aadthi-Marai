@@ -1,0 +1,8 @@
+using UnityEngine;using UnityEngine.InputSystem;using TMPro;
+public sealed class AadthiMarkedClue : MonoBehaviour {
+ public AadthiHeroMovement movement;public AadthiMapController map;public TempleTreasureHunt sourceQuest;public TreasureHuntPoint point;public TMP_Text prompt,noteBody;public GameObject promptPanel,notePanel;public bool Recorded {get;private set;}public int ReadCount {get;private set;}bool showing;
+ public bool CanRead(){if(!movement||!point||movement.UiInputBlocked||map&&map.IsOpen)return false;Vector3 eye=movement.transform.position+Vector3.up*1.7f,delta=point.FocusPosition-eye;if(Vector3.Distance(movement.transform.position,point.transform.position)>3.8f)return false;foreach(var hit in Physics.RaycastAll(eye,delta.normalized,delta.magnitude,~0,QueryTriggerInteraction.Ignore)){if(hit.transform.IsChildOf(movement.transform))continue;if(!hit.transform.IsChildOf(point.transform))return false;}return true;}
+ public bool Read(){if(!CanRead())return false;Recorded=true;ReadCount++;point.used=true;if(sourceQuest){sourceQuest.inscriptionRead=true;sourceQuest.interactionCount++;}noteBody.text=point.message;showing=true;return true;}
+ void Update(){bool reachable=CanRead();if(promptPanel)promptPanel.SetActive(reachable&&!(map&&map.IsOpen));if(prompt)prompt.text=Recorded?"[G] READ CLUE AGAIN   •   [J] FIELD NOTE":"[G] READ THE SUN-MARKED CLUE";var k=Keyboard.current;if(k!=null&&!(map&&map.IsOpen)){if(k.gKey.wasPressedThisFrame)Read();if(k.jKey.wasPressedThisFrame&&Recorded)showing=!showing;}if(notePanel)notePanel.SetActive(showing&&!(map&&map.IsOpen));}
+ public void CloseNote(){showing=false;}
+}

@@ -1,0 +1,1 @@
+Aadthi dress surface pass. Original LeatherAdventurer materials and geometry are preserved. Cloth maps preserve the project's original MakeHuman casual-suit UV folds and seams. Leather grain maps are generated locally. New materials use URP/Lit with normal, smoothness and mild occlusion maps. No animation or movement changes.
