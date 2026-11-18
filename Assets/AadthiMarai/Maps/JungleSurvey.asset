@@ -1,0 +1,88 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 566b19748649353418ec5200a6a1eb45, type: 3}
+  m_Name: JungleSurvey
+  m_EditorClassIdentifier: Assembly-CSharp::AadthiMapData
+  minX: -780
+  minZ: -180
+  worldSize: 920
+  digitalTexture: {fileID: 2800000, guid: 0a4e521deb5fe6e4c9d5fc2ccafbb9fb, type: 3}
+  paperTexture: {fileID: 2800000, guid: 73fb084c6732d8446a1349bb0547dde3, type: 3}
+  landmarks:
+  - id: region-01
+    label: Trailhead jungle
+    category: jungle
+    worldPosition: {x: -0.68268967, y: 8.283562}
+  - id: region-08
+    label: Shadowfen
+    category: jungle
+    worldPosition: {x: -90.12697, y: 7.0442276}
+  - id: region-11
+    label: Dreadwood
+    category: jungle
+    worldPosition: {x: -170.81564, y: 8.886478}
+  - id: region-12
+    label: Dreadwood wilderness
+    category: jungle
+    worldPosition: {x: -231.71991, y: 8.436584}
+  - id: region-13
+    label: Rootbound sanctuary
+    category: jungle
+    worldPosition: {x: -390.55392, y: 10.83107}
+  - id: region-14
+    label: Nightfall ruins
+    category: jungle
+    worldPosition: {x: -510.63113, y: 10.610283}
+  - id: region-15
+    label: Lost village
+    category: jungle
+    worldPosition: {x: -630.3164, y: 10.340145}
+  - id: trailhead
+    label: Trail entrance
+    category: camp
+    worldPosition: {x: -9.026, y: -32}
+  - id: temple-gate
+    label: Temple main gate
+    category: temple
+    worldPosition: {x: -260, y: 280.52}
+  - id: temple
+    label: Sacred temple
+    category: temple
+    worldPosition: {x: -260, y: 320}
+  - id: temple-trail
+    label: Temple approach
+    category: trail
+    worldPosition: {x: -260, y: 155}
+  - id: crossing
+    label: Broken river crossing
+    category: bridge
+    worldPosition: {x: 5.7855716, y: 9.262524}
+  - id: pool-east
+    label: East waterfall pool
+    category: water
+    worldPosition: {x: -156.8, y: 387.8}
+  - id: pool-west
+    label: West waterfall pool
+    category: water
+    worldPosition: {x: -363.2, y: 387.8}
+  - id: marked-clue-01
+    label: Marked northeast clue
+    category: clue
+    worldPosition: {x: -110, y: 516}
+  - id: outer-front-gate
+    label: Southern outer gate
+    category: gate
+    worldPosition: {x: -260, y: 198}
+  - id: mountain-pass
+    label: Mountain summit crossing
+    category: mountain
+    worldPosition: {x: -280, y: 138}
