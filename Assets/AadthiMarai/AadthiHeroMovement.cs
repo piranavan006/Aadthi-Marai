@@ -40,8 +40,9 @@ public class AadthiHeroMovement : MonoBehaviour
 
     private bool katanaTransferPending, katanaTransferToSheath;
     public bool IsKatanaDrawn => swordDrawn;
-    public bool IsKatanaBusy => swordBusy;
-    public void ToggleKatana() { if (!swordBusy && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
+    public bool CombatAttackActive { get; set; }
+    public bool IsKatanaBusy => swordBusy || CombatAttackActive;
+    public void ToggleKatana() { if (!swordBusy && !CombatAttackActive && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
     public float walkSpeed = 2.5f;
     public float runSpeed = 5.5f;
     [Min(0.1f)] public float jumpHeight = 1.1f;
@@ -149,6 +150,7 @@ public class AadthiHeroMovement : MonoBehaviour
         jumpPressed = Input.GetKeyDown(KeyCode.Space);
 #endif
         if (UiInputBlocked) { input = Vector2.zero; running = false; slidePressed = false; drawPressed = false; jumpPressed = false; planarVelocity = Vector3.zero; velocityChange = Vector3.zero; }
+        if (CombatAttackActive) { input=Vector2.zero; slidePressed=drawPressed=jumpPressed=false; planarVelocity=velocityChange=Vector3.zero; }
         Vector3 forward = view ? Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized : Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         Vector3 direction = Vector3.ClampMagnitude(forward * input.y + right * input.x, 1);
@@ -459,7 +461,7 @@ public class AadthiHeroMovement : MonoBehaviour
             }
             return;
         }
-        if (reachMotion && (swordBusy || swordDrawn))
+        if (reachMotion && (swordBusy || swordDrawn) && !CombatAttackActive)
         {
             if(katanaClipPlaying||katanaClipHolding){if(katanaClipPlaying){reachMotion.ConstrainClipContact();reachMotion.BlendDrawFinish();}reachMotion.FollowAnimatedHand();}
             else reachMotion.EvaluatePose();
@@ -474,7 +476,8 @@ public class AadthiHeroMovement : MonoBehaviour
         }
         if ((!swordBusy && !swordDrawn) || !reachMotion || !katana || !swordHand
             || !katanaCarryRoot || katana.parent != katanaCarryRoot) return;
-        AlignSwordGrip(reachMotion.SwordRotation);
+        if (CombatAttackActive) { GetComponent<AadthiKatanaCombat>()?.ApplyAttackPose(); var combatGrip=animator.GetComponent<AadthiKatanaGrip>(); AlignSwordGrip(combatGrip ? combatGrip.SwordRotation : reachMotion.SwordRotation); }
+        else AlignSwordGrip(reachMotion.SwordRotation);
     }
     void OnAnimatorIK(int layerIndex)
     {
