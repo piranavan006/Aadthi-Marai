@@ -211,6 +211,37 @@ public class AadthiKatanaReach : MonoBehaviour
         lower.localRotation=Quaternion.Slerp(beforeLower,lower.localRotation,weight);
         hand.localRotation=Quaternion.Slerp(beforeHand,hand.localRotation,weight);
     }
+
+    // Shape the actual sword arm through a wind-up, forward cut and recovery.
+    // The rest of the existing combat clip still drives the torso and free arm.
+    public void ApplyCombatCut(float progress, bool rightCut, float weight)
+    {
+        if(!hero || !upper || !lower || !hand || !grip || weight<=0f)return;
+        float length=Vector3.Distance(upper.position,lower.position)+Vector3.Distance(lower.position,hand.position);
+        if(length<.01f)return;
+        Vector3 side=hero.right,up=hero.up,forward=hero.forward,shoulder=upper.position;
+        // Reference: a broad, nearly level sweep with the sword arm extended
+        // out to the side rather than an overhead chop.
+        Vector3 wind=shoulder-side*(length*.24f)-up*(length*.35f)+forward*(length*.48f);
+        Vector3 strike=shoulder+side*(length*.50f)-up*(length*.10f)+forward*(length*.65f);
+        Vector3 finish=shoulder+side*(length*.88f)-up*(length*.10f)+forward*(length*.22f);
+        if(!rightCut) { Vector3 swap=wind;wind=finish;finish=swap; }
+        float prepare=Smooth(Mathf.InverseLerp(.02f,.24f,progress));
+        float cut=Smooth(Mathf.InverseLerp(.24f,.56f,progress));
+        Vector3 palm=Vector3.Lerp(Vector3.Lerp(grip.Center,wind,prepare),strike,cut);
+        palm=Vector3.Lerp(palm,finish,Smooth(Mathf.InverseLerp(.56f,.76f,progress)));
+        Vector3 elbow=shoulder+side*(length*.50f)-up*(length*.20f)+forward*(length*.14f);
+        Vector3 bladeStart=(-side*.65f+up*.14f+forward*.75f).normalized;
+        Vector3 bladeEnd=(side*.90f+up*.15f+forward*.40f).normalized;
+        if(!rightCut) { Vector3 swap=bladeStart;bladeStart=bladeEnd;bladeEnd=swap; }
+        Vector3 blade=Vector3.Slerp(bladeStart,bladeEnd,cut).normalized;
+        Quaternion u=upper.localRotation,l=lower.localRotation,h=hand.localRotation;
+        Solve(palm,elbow,blade,grip.NaturalWristLocal,38f,1f,default(Quaternion),0f,.3f,75f);
+        upper.localRotation=Quaternion.Slerp(u,upper.localRotation,weight);
+        lower.localRotation=Quaternion.Slerp(l,lower.localRotation,weight);
+        hand.localRotation=Quaternion.Slerp(h,hand.localRotation,weight);
+        SwordRotation=grip.SwordRotation;
+    }
     void Solve(Vector3 palm,Vector3 elbowTarget,Vector3 blade,Quaternion neutral,float wristLimit,float orientationWeight=1f,Quaternion openWrist=default(Quaternion),float openWeight=0,float elbowDepthWeight=.08f,float twistLimit=45f)
     {
         Vector3 shoulder=upper.position;

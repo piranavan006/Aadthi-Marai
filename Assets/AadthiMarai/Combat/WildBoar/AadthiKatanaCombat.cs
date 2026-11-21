@@ -11,17 +11,20 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     public float damage = 25f;
     public float reach = 2.65f;
     public float swingDuration = .72f;
+    [Min(.1f)] public float attackSpeedMultiplier = 1.2f;
     [Min(0f)] public float lungeDistance = .38f;
     public const string CombatLayer="Katana Combat";
     int layer=-1, alternate;
+    bool queuedAttack, rightSlash;
     public float AttackLayerWeight => layer>=0 && movement.animator ? movement.animator.GetLayerWeight(layer) : 0;
     public int Swings { get; private set; }
     public int Hits { get; private set; }
     public bool IsAttacking { get; private set; }
-    public float Progress => IsAttacking ? Mathf.Clamp01((Time.time-started)/swingDuration) : 0;
+    float EffectiveSwingDuration => Mathf.Max(.05f, swingDuration / Mathf.Max(.1f, attackSpeedMultiplier));
+    public float Progress => IsAttacking ? Mathf.Clamp01((Time.time-started)/EffectiveSwingDuration) : 0;
     AadthiHeroMovement movement;
     AadthiKatanaGrip grip;
-    Transform hips;
+    Transform hips, leftUpperArm, leftLowerArm;
     Transform leftUpperLeg, leftLowerLeg, leftFoot, rightUpperLeg, rightLowerLeg, rightFoot;
     CharacterController motor;
     Vector3 attackDirection;
@@ -30,15 +33,24 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     bool contact;
     readonly Collider[] overlaps = new Collider[24];
 
-    void Awake() { movement=GetComponent<AadthiHeroMovement>();motor=GetComponent<CharacterController>();if(movement.animator){layer=movement.animator.GetLayerIndex(CombatLayer);hips=movement.animator.GetBoneTransform(HumanBodyBones.Hips);leftUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);leftLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);leftFoot=movement.animator.GetBoneTransform(HumanBodyBones.LeftFoot);rightUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);rightLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);rightFoot=movement.animator.GetBoneTransform(HumanBodyBones.RightFoot);grip=movement.animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=movement.animator.gameObject.AddComponent<AadthiKatanaGrip>();grip.Bind(movement.animator);}}
+    void Awake() { movement=GetComponent<AadthiHeroMovement>();motor=GetComponent<CharacterController>();if(movement.animator){layer=movement.animator.GetLayerIndex(CombatLayer);hips=movement.animator.GetBoneTransform(HumanBodyBones.Hips);leftUpperArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);leftLowerArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);leftUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);leftLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);leftFoot=movement.animator.GetBoneTransform(HumanBodyBones.LeftFoot);rightUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);rightLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);rightFoot=movement.animator.GetBoneTransform(HumanBodyBones.RightFoot);grip=movement.animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=movement.animator.gameObject.AddComponent<AadthiKatanaGrip>();grip.Bind(movement.animator);}}
     public bool TryAttack()
     {
         if (layer<0 || !enabled || !movement || movement.IsDead || movement.UiInputBlocked || !movement.IsKatanaDrawn
-            || movement.IsKatanaBusy || movement.IsSliding || !movement.HasGroundSupport || IsAttacking || Time.time<nextAttack) return false;
-        IsAttacking=true; movement.CombatAttackActive=true; started=Time.time; nextAttack=Time.time+swingDuration+.08f; contact=false; Swings++;
-        attackDirection=Vector3.ProjectOnPlane(transform.forward,Vector3.up).normalized; lungeProgress=0f;
-        var a=movement.animator;a.SetFloat("KatanaAttackPhase",0);a.SetLayerWeight(layer,0);a.Play(CombatLayer+(alternate++%2==0?".Slash_Right":".Slash_Left"),layer,0);
+            || movement.IsSliding || !movement.HasGroundSupport) return false;
+        // One additional press during a swing queues the opposite cut, without automatic repeat.
+        if (IsAttacking) { queuedAttack=true; return true; }
+        if (movement.IsKatanaBusy || Time.time<nextAttack) return false;
+        BeginAttack();
         return true;
+    }
+    void BeginAttack()
+    {
+        queuedAttack=false; IsAttacking=true; movement.CombatAttackActive=true; started=Time.time;
+        nextAttack=Time.time+EffectiveSwingDuration+.08f; contact=false; Swings++;
+        attackDirection=Vector3.ProjectOnPlane(transform.forward,Vector3.up).normalized; lungeProgress=0f;
+        rightSlash=alternate++%2==0;
+        var a=movement.animator;a.SetFloat("KatanaAttackPhase",0);a.SetLayerWeight(layer,0);a.Play(CombatLayer+(rightSlash?".Slash_Right":".Slash_Left"),layer,0);
     }
     void Update()
     {
@@ -56,7 +68,12 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
         if (advance>0f && motor && motor.enabled && GroundAhead(advance)) motor.Move(attackDirection*advance);
         movement.animator.SetFloat("KatanaAttackPhase",t);movement.animator.SetLayerWeight(layer,Mathf.SmoothStep(0,1,t/.14f)*(1-Mathf.SmoothStep(0,1,(t-.80f)/.20f)));
         if (!contact && t>=.49f) { contact=true; Strike(); }
-        if (t>=1f) Cancel();
+        if (t>=1f)
+        {
+            bool chain=queuedAttack && movement.IsKatanaDrawn && movement.HasGroundSupport && !movement.IsSliding;
+            Cancel();
+            if (chain) BeginAttack();
+        }
     }
     bool GroundAhead(float distance)
     {
@@ -67,6 +84,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     }
     void Strike()
     {
+        if (TempleGuardianMission.Instance && TempleGuardianMission.Instance.TryGuardianStrike(transform.position, transform.forward, reach, damage)) return;
         Vector3 origin=transform.position+Vector3.up*.85f;
         int count=Physics.OverlapSphereNonAlloc(origin,reach,overlaps,~0,QueryTriggerInteraction.Ignore);
         MountainBoarEncounter target=null;float nearest=float.PositiveInfinity;
@@ -89,7 +107,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
             if (!hit.collider.transform.IsChildOf(transform) && !hit.collider.transform.IsChildOf(enemy.transform)) return false;
         return true;
     }
-    void Cancel() { IsAttacking=false;if(movement){movement.CombatAttackActive=false;if(layer>=0&&movement.animator)movement.animator.SetLayerWeight(layer,0);} }
+    void Cancel() { queuedAttack=false;IsAttacking=false;if(movement){movement.CombatAttackActive=false;if(layer>=0&&movement.animator)movement.animator.SetLayerWeight(layer,0);} }
     void OnDisable() { Cancel(); }
 
     public void ApplyAttackPose()
@@ -109,20 +127,41 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
         }
         if (IsAttacking)
         {
-            // A small bend braces the planted legs without the source clip's oversized lunge.
+            // A short weight shift gives the swing a visible step without the oversized lunge.
             float bend=Mathf.Sin(Mathf.PI*Progress)*AttackLayerWeight;
-            BendLeg(leftUpperLeg,leftLowerLeg,leftFoot,6f*bend);
-            BendLeg(rightUpperLeg,rightLowerLeg,rightFoot,4.5f*bend);
+            if (rightSlash)
+            {
+                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,-14f*bend,22f*bend,-6f*bend);
+                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,5f*bend,9f*bend,6f*bend);
+            }
+            else
+            {
+                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,-14f*bend,22f*bend,6f*bend);
+                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,5f*bend,9f*bend,-6f*bend);
+            }
+            // Let the empty arm counterbalance the wide sword sweep.
+            if(leftUpperArm && leftLowerArm)
+            {
+                Vector3 current=leftLowerArm.position-leftUpperArm.position;
+                Vector3 desired=(-transform.right-transform.up*.18f+transform.forward*.12f).normalized;
+                if(current.sqrMagnitude>.001f)
+                    leftUpperArm.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(current,desired),bend*.65f)*leftUpperArm.rotation;
+            }
+        }
+        if(IsAttacking && movement.animator)
+        {
+            var reachMotion=movement.animator.GetComponent<AadthiKatanaReach>();
+            if(reachMotion)reachMotion.ApplyCombatCut(Progress,rightSlash,AttackLayerWeight);
         }
         if(grip)grip.Apply(1);
     }
 
-    void BendLeg(Transform upper,Transform lower,Transform foot,float amount)
+    void PoseLeg(Transform upper,Transform lower,Transform foot,float upperAngle,float kneeAngle,float stanceAngle)
     {
         if (!upper || !lower || !foot) return;
         Vector3 axis=transform.right;
-        upper.rotation=Quaternion.AngleAxis(-amount,axis)*upper.rotation;
-        lower.rotation=Quaternion.AngleAxis(amount*2f,axis)*lower.rotation;
-        foot.rotation=Quaternion.AngleAxis(-amount,axis)*foot.rotation;
+        upper.rotation=Quaternion.AngleAxis(stanceAngle,transform.forward)*Quaternion.AngleAxis(upperAngle,axis)*upper.rotation;
+        lower.rotation=Quaternion.AngleAxis(kneeAngle,axis)*lower.rotation;
+        foot.rotation=Quaternion.AngleAxis(-stanceAngle,transform.forward)*Quaternion.AngleAxis(-upperAngle-kneeAngle,axis)*foot.rotation;
     }
 }

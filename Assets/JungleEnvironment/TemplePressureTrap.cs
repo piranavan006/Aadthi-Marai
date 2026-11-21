@@ -27,7 +27,7 @@ public sealed class TemplePressureTrap : MonoBehaviour
   else if(phase==2&&Time.time>=deadline){phase=3;deadline=Time.time+resetDelay;}
   else if(phase==3&&Time.time>=deadline){phase=0;victims.Clear();}
   if(spikes!=null)spikes.localPosition=Vector3.MoveTowards(spikes.localPosition,Vector3.up*(phase==2?0:-.95f),Time.deltaTime*7);
-  if(warningPlate!=null){warningPlate.GetPropertyBlock(block);block.SetColor("_BaseColor",phase==1?new Color(.5f,.18f,.065f):new Color(.18f,.22f,.18f));warningPlate.SetPropertyBlock(block);}
+  if(warningPlate!=null){if(block==null)block=new MaterialPropertyBlock();warningPlate.GetPropertyBlock(block);block.SetColor("_BaseColor",phase==1?new Color(.5f,.18f,.065f):new Color(.18f,.22f,.18f));warningPlate.SetPropertyBlock(block);}
  }
  void OnDisable(){occupants.Clear();victims.Clear();phase=0;if(spikes!=null)spikes.localPosition=Vector3.down*.95f;}
 }
