@@ -1,0 +1,175 @@
+using UnityEngine;
+
+// The guardian artwork is one static mesh. At runtime give only its lower
+// half a small two-leg rig; keep the original renderer for hit-test bounds.
+[DisallowMultipleComponent]
+public sealed class TempleGuardianLegMotion : MonoBehaviour
+{
+    MeshRenderer source;
+    SkinnedMeshRenderer skinned;
+    Mesh runtimeMesh;
+    Transform leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot;
+    readonly System.Collections.Generic.List<Transform> ankleDetails = new System.Collections.Generic.List<Transform>();
+    Vector3 previousPosition;
+    float stride = .35f, movementBlend, ankleHeight;
+    const float hipHeight = 3.35f, kneeHeight = 1.65f, cycleDistance = 1.9f;
+
+    void Awake()
+    {
+        source = GetComponent<MeshRenderer>();
+        var filter = GetComponent<MeshFilter>();
+        if (!source || !filter || !filter.sharedMesh || !filter.sharedMesh.isReadable) return;
+
+        var original = filter.sharedMesh;
+        runtimeMesh = Instantiate(original);
+        runtimeMesh.name = original.name + " (runtime leg rig)";
+        var holder = new GameObject("Guardian animated legs");
+        holder.transform.SetParent(transform, false);
+        skinned = holder.AddComponent<SkinnedMeshRenderer>();
+        skinned.sharedMaterials = source.sharedMaterials;
+        skinned.shadowCastingMode = source.shadowCastingMode;
+        skinned.receiveShadows = source.receiveShadows;
+        skinned.updateWhenOffscreen = true;
+
+        // In the source FBX, Z is vertical and X runs between the feet.
+        var root = NewBone("Stone torso", holder.transform, Vector3.zero);
+        const float centreX = .78f;
+        ankleHeight = Mathf.Clamp(original.bounds.min.z + .28f, .1f, .55f);
+        leftThigh = NewBone("Left hip", root, new Vector3(centreX-.52f, 0f, hipHeight));
+        rightThigh = NewBone("Right hip", root, new Vector3(centreX+.52f, 0f, hipHeight));
+        // The carved legs slope outwards; place joints through their actual centres.
+        leftShin = NewBone("Left knee", leftThigh, new Vector3(-.16f, 0f, kneeHeight-hipHeight));
+        rightShin = NewBone("Right knee", rightThigh, new Vector3(.16f, 0f, kneeHeight-hipHeight));
+        leftFoot = NewBone("Left ankle", leftShin, new Vector3(-.10f, 0f, ankleHeight-kneeHeight));
+        rightFoot = NewBone("Right ankle", rightShin, new Vector3(.10f, 0f, ankleHeight-kneeHeight));
+        // The ankle rings are separate decorative meshes; keep them attached
+        // to the same lower leg as the skinned stone foot.
+        foreach (var detail in GetComponentsInChildren<MeshRenderer>(true))
+        {
+            if (detail.transform.parent != transform || !detail.name.StartsWith("Carved ankle ring")) continue;
+            var detailTransform = detail.transform;
+            float x = transform.InverseTransformPoint(detailTransform.position).x;
+            ankleDetails.Add(detailTransform);
+            detailTransform.SetParent(x < centreX ? leftShin : rightShin, true);
+        }
+        var bones = new[] { root, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot };
+        var bindposes = new Matrix4x4[bones.Length];
+        for (int i = 0; i < bones.Length; i++)
+            bindposes[i] = bones[i].worldToLocalMatrix * holder.transform.localToWorldMatrix;
+        runtimeMesh.bindposes = bindposes;
+
+        var vertices = runtimeMesh.vertices;
+        var weights = new BoneWeight[vertices.Length];
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            var p = vertices[i];
+            // The source's feet are spherical. Give them a narrower heel,
+            // flatter sole and forward toe while retaining the stone material.
+            float shape = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.18f, .55f, p.z));
+            float footCentre = p.x < centreX ? 0f : 1.56f;
+            p.x = Mathf.Lerp(p.x, footCentre + (p.x - footCentre) * .88f, shape);
+            if (p.y < -.1f) p.y = Mathf.Lerp(p.y, -.1f + (p.y + .1f) * .85f, shape);
+            p.z = Mathf.Lerp(p.z, original.bounds.min.z + (p.z - original.bounds.min.z) * .85f, shape);
+            vertices[i] = p;
+            float leg = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3.05f, 3.9f, p.z));
+            float shin = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.35f, 1.95f, p.z));
+            // Feet are well separated; a narrow blend avoids a seam at the pelvis.
+            float right = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(centreX-.10f, centreX+.10f, p.x));
+            float left = 1f-right;
+            // The original foot and shin are overlapping surfaces, not a
+            // continuous ankle. Keep both on the shin to avoid opening a gap.
+            bool isRight = right > left;
+            weights[i] = new BoneWeight {
+                boneIndex0 = 0, weight0 = 1f-leg,
+                boneIndex1 = isRight ? 2 : 1, weight1 = leg*(1f-shin),
+                boneIndex2 = isRight ? 4 : 3, weight2 = leg*shin
+            };
+        }
+        runtimeMesh.vertices = vertices;
+        // Keep the sculpt's imported normals: recalculating at split FBX
+        // vertices introduces harsh dark seams across its stone surfaces.
+        runtimeMesh.RecalculateBounds();
+        runtimeMesh.boneWeights = weights;
+        skinned.bones = bones;
+        skinned.rootBone = root;
+        skinned.sharedMesh = runtimeMesh;
+        var bounds = original.bounds;
+        bounds.Expand(2f);
+        skinned.localBounds = bounds;
+        source.enabled = false;
+        previousPosition = transform.position;
+    }
+
+    static Transform NewBone(string name, Transform parent, Vector3 localPosition)
+    {
+        var t = new GameObject(name).transform;
+        t.SetParent(parent, false);
+        t.localPosition = localPosition;
+        return t;
+    }
+
+    void LateUpdate()
+    {
+        if (!skinned) return;
+        var delta = transform.position - previousPosition;
+        previousPosition = transform.position;
+        delta.y = 0f;
+        float speed = Time.deltaTime > 0f ? delta.magnitude / Time.deltaTime : 0f;
+        float target = speed > .08f && speed < 5f ? 1f : 0f;
+        movementBlend = Mathf.MoveTowards(movementBlend, target, Time.deltaTime * 3f);
+        float previousStride = stride;
+        if (target > 0f) stride += delta.magnitude / cycleDistance;
+        // One foot is on the ground while the other lifts and swings forward.
+        // Progress follows actual travelled distance, not time spent blocked.
+        AnimateLeg(leftThigh, leftShin, leftFoot, Mathf.Repeat(stride, 1f));
+        AnimateLeg(rightThigh, rightShin, rightFoot, Mathf.Repeat(stride + .5f, 1f));
+        if (target > 0f && movementBlend > .25f)
+        {
+            if (Mathf.FloorToInt(stride) > Mathf.FloorToInt(previousStride))
+                GuardianStoneAudio.Play(leftFoot, GuardianStoneAudio.Cue.Footstep);
+            if (Mathf.FloorToInt(stride + .5f) > Mathf.FloorToInt(previousStride + .5f))
+                GuardianStoneAudio.Play(rightFoot, GuardianStoneAudio.Cue.Footstep);
+        }
+    }
+
+    void AnimateLeg(Transform thigh, Transform shin, Transform foot, float phase)
+    {
+        const float stance = .62f;
+        float along, lift;
+        if (phase < stance)
+        {
+            along = Mathf.Lerp(.5f, -.5f, phase / stance);
+            lift = 0f;
+        }
+        else
+        {
+            float swing = (phase - stance) / (1f - stance);
+            along = Mathf.Lerp(-.5f, .5f, Mathf.SmoothStep(0f, 1f, swing));
+            lift = Mathf.Sin(swing * Mathf.PI) * .32f;
+        }
+        float localForwardScale = transform.TransformVector(Vector3.up).magnitude;
+        float localVerticalScale = transform.TransformVector(Vector3.forward).magnitude;
+        if (localForwardScale < .0001f || localVerticalScale < .0001f) return;
+        float targetY = along * cycleDistance * .62f * movementBlend / localForwardScale;
+        float targetZ = -(hipHeight - ankleHeight) + lift * movementBlend / localVerticalScale;
+        float upper = hipHeight - kneeHeight, lower = kneeHeight - ankleHeight;
+        float distance = Mathf.Clamp(Mathf.Sqrt(targetY * targetY + targetZ * targetZ), .001f, upper + lower - .0001f);
+        float toTarget = Mathf.Atan2(targetY, -targetZ);
+        float hipOffset = Mathf.Acos(Mathf.Clamp((upper * upper + distance * distance - lower * lower) / (2f * upper * distance), -1f, 1f));
+        float bend = Mathf.PI - Mathf.Acos(Mathf.Clamp((upper * upper + lower * lower - distance * distance) / (2f * upper * lower), -1f, 1f));
+        float hip = (toTarget + hipOffset) * Mathf.Rad2Deg;
+        float knee = -bend * Mathf.Rad2Deg;
+        thigh.localRotation = Quaternion.Euler(hip, 0f, 0f);
+        shin.localRotation = Quaternion.Euler(knee, 0f, 0f);
+        foot.localRotation = Quaternion.Euler(-hip - knee, 0f, 0f);
+    }
+
+    void OnDestroy()
+    {
+        foreach (var detail in ankleDetails)
+            if (detail) detail.SetParent(transform, true);
+        if (source) source.enabled = true;
+        if (skinned) Destroy(skinned.gameObject);
+        if (runtimeMesh) Destroy(runtimeMesh);
+    }
+}

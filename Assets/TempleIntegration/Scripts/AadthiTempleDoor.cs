@@ -41,8 +41,11 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     public void Toggle()
     {
         if (!CanInteract()) return;
+        if (TempleGuardianMission.Instance && TempleGuardianMission.Instance.IsEntrance(this) && TempleGuardianMission.Instance.EntranceLocked) return;
         opening = !opening;
     }
+
+    public void OpenForMission() { opening = true; }
 
     void Update()
     {

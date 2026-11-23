@@ -20,10 +20,17 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
     public Vector2 ImageSize => content ? content.sizeDelta : Vector2.zero;
     RectTransform viewport;
     Canvas canvas;
+    TMP_Text compassLabel;
+    static readonly string[] compassDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     Vector2 previousSize;
     bool ready;
 
-    void Awake() { viewport = (RectTransform)transform; canvas = GetComponentInParent<Canvas>(); }
+    void Awake()
+    {
+        viewport = (RectTransform)transform; canvas = GetComponentInParent<Canvas>();
+        var compass = miniature ? transform.Find("North") : null;
+        if (compass) compassLabel = compass.GetComponent<TMP_Text>();
+    }
     void Start() { ResetView(); }
     void OnEnable() { ready = false; }
     void LateUpdate()
@@ -31,17 +38,23 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
         if (!data || !content || !marker || !player) return;
         if (!viewport) viewport = (RectTransform)transform;
         if (!ready || previousSize != viewport.rect.size) { ApplySize(); ready = true; }
-        if (Following) Pan = -Vector2.Scale(data.WorldToUV(player.position) - Vector2.one * .5f, content.sizeDelta);
+        float mapAngle = miniature ? player.eulerAngles.y : 0f;
+        if (Following) Pan = -RotateMap(Vector2.Scale(data.WorldToUV(player.position) - Vector2.one * .5f, content.sizeDelta), mapAngle);
         content.anchoredPosition = Pan;
+        content.localRotation = Quaternion.Euler(0, 0, mapAngle);
         var location = WorldToLocal(player.position);
         var extent = viewport.rect.size * .5f - Vector2.one * 14;
         var clamped = new Vector2(Mathf.Clamp(location.x, -extent.x, extent.x), Mathf.Clamp(location.y, -extent.y, extent.y));
         marker.anchoredPosition = clamped;
         bool outside = (clamped - location).sqrMagnitude > 4;
-        float angle = outside ? Mathf.Atan2(location.y - clamped.y, location.x - clamped.x) * Mathf.Rad2Deg - 90 : -player.eulerAngles.y;
+        float angle = outside ? Mathf.Atan2(location.y - clamped.y, location.x - clamped.x) * Mathf.Rad2Deg - 90 : -player.eulerAngles.y + mapAngle;
         marker.localRotation = Quaternion.Euler(0, 0, angle);
         if (landmarkPins != null) for (int i = 0; i < landmarkPins.Length; i++)
-            if (landmarkPins[i]) landmarkPins[i].anchoredPosition = Pan + Vector2.Scale(landmarkPositions[i] - Vector2.one * .5f, content.sizeDelta);
+            if (landmarkPins[i]) landmarkPins[i].anchoredPosition = Pan + RotateMap(Vector2.Scale(landmarkPositions[i] - Vector2.one * .5f, content.sizeDelta), mapAngle);
+        if (compassLabel)
+        {
+            compassLabel.text = compassDirections[Mathf.RoundToInt(Mathf.Repeat(player.eulerAngles.y, 360f) / 45f) % compassDirections.Length];
+        }
         if (landmarkLabels != null)
         {
             var occupied = new System.Collections.Generic.List<Rect>();
@@ -63,7 +76,8 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
     public void ResetView() { Zoom = 1; Pan = Vector2.zero; Following = miniature; ApplySize(); }
     public void Recenter() { if (!miniature) Zoom = Mathf.Max(Zoom, 2); Following = true; ApplySize(); }
     public void ShowOverview() { Following = false; Zoom = 1; Pan = Vector2.zero; ApplySize(); }
-    public Vector2 WorldToLocal(Vector3 world) => Pan + Vector2.Scale(data.WorldToUV(world) - Vector2.one * .5f, content.sizeDelta);
+    static Vector2 RotateMap(Vector2 point, float angle) => Quaternion.Euler(0, 0, angle) * point;
+    public Vector2 WorldToLocal(Vector3 world) => Pan + RotateMap(Vector2.Scale(data.WorldToUV(world) - Vector2.one * .5f, content.sizeDelta), miniature && player ? player.eulerAngles.y : 0f);
     void ApplySize()
     {
         if (!content || !data) return;
@@ -89,10 +103,12 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
     public void ZoomAt(float factor, Vector2 localPoint)
     {
         Following = false;
-        var uv = new Vector2((localPoint.x - Pan.x) / content.sizeDelta.x, (localPoint.y - Pan.y) / content.sizeDelta.y);
+        float mapAngle = miniature && player ? player.eulerAngles.y : 0f;
+        var unrotated = RotateMap(localPoint - Pan, -mapAngle);
+        var uv = new Vector2(unrotated.x / content.sizeDelta.x, unrotated.y / content.sizeDelta.y);
         Zoom = Mathf.Clamp(Zoom * factor, miniature ? .45f : 1, miniature ? 3.5f : 6);
         ApplySize();
-        Pan = localPoint - Vector2.Scale(uv, content.sizeDelta);
+        Pan = localPoint - RotateMap(Vector2.Scale(uv, content.sizeDelta), mapAngle);
     }
     public void ZoomIn() { ZoomAt(1.25f, Vector2.zero); }
     public void ZoomOut() { ZoomAt(.8f, Vector2.zero); }

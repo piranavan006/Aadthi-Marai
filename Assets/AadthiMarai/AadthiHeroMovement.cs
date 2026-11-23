@@ -461,6 +461,7 @@ public class AadthiHeroMovement : MonoBehaviour
             }
             return;
         }
+        ApplyReferenceJumpPose();
         if (reachMotion && (swordBusy || swordDrawn) && !CombatAttackActive)
         {
             if(katanaClipPlaying||katanaClipHolding){if(katanaClipPlaying){reachMotion.ConstrainClipContact();reachMotion.BlendDrawFinish();}reachMotion.FollowAnimatedHand();}
@@ -478,6 +479,40 @@ public class AadthiHeroMovement : MonoBehaviour
             || !katanaCarryRoot || katana.parent != katanaCarryRoot) return;
         if (CombatAttackActive) { GetComponent<AadthiKatanaCombat>()?.ApplyAttackPose(); var combatGrip=animator.GetComponent<AadthiKatanaGrip>(); AlignSwordGrip(combatGrip ? combatGrip.SwordRotation : reachMotion.SwordRotation); }
         else AlignSwordGrip(reachMotion.SwordRotation);
+    }
+
+    // The moving-jump reference lifts one knee forward and tucks the trailing
+    // leg in the air, then extends both before touchdown. Apply this on top of
+    // the existing animation so locomotion, weapon grip and physics stay intact.
+    void ApplyReferenceJumpPose()
+    {
+        if (!animator || !animator.isHuman || !jumpInFlight || jumpPending || !hasJumpAirProgress) return;
+        float phase = Mathf.Clamp01(animator.GetFloat("JumpAirProgress"));
+        float rise = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.05f, .28f, phase));
+        float release = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.68f, .95f, phase));
+        float weight = rise * release;
+        if (weight <= .001f) return;
+        float moving = Mathf.Clamp01(animator.GetFloat("JumpMoving"));
+        PoseJumpLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot,
+                    Mathf.Lerp(20f, 32f, moving) * weight, Mathf.Lerp(35f, 48f, moving) * weight);
+        PoseJumpLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot,
+                    Mathf.Lerp(18f, 14f, moving) * weight, Mathf.Lerp(34f, 42f, moving) * weight);
+        var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+        if (chest) chest.rotation = Quaternion.AngleAxis(5f * moving * weight, transform.right) * chest.rotation;
+        var arm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        if (arm) arm.rotation = Quaternion.AngleAxis(-12f * weight, transform.right) * arm.rotation;
+    }
+
+    void PoseJumpLeg(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones footBone, float lift, float bend)
+    {
+        var upper = animator.GetBoneTransform(upperBone);
+        var lower = animator.GetBoneTransform(lowerBone);
+        var foot = animator.GetBoneTransform(footBone);
+        if (!upper || !lower || !foot) return;
+        Vector3 axis = transform.right;
+        upper.rotation = Quaternion.AngleAxis(-lift, axis) * upper.rotation;
+        lower.rotation = Quaternion.AngleAxis(bend, axis) * lower.rotation;
+        foot.rotation = Quaternion.AngleAxis(lift - bend, axis) * foot.rotation;
     }
     void OnAnimatorIK(int layerIndex)
     {

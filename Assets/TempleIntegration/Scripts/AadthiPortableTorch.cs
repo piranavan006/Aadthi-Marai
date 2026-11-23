@@ -1,0 +1,167 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+// A torch picked up outside the final chamber and carried in the free hand.
+public sealed class AadthiPortableTorch : MonoBehaviour
+{
+    static AadthiPortableTorch instance;
+    AadthiHeroMovement hero;
+    AadthiMapController map;
+    Transform torch, hand, flameOuter, flameInner;
+    Light flameLight;
+    readonly List<Material> generatedMaterials = new List<Material>();
+    bool claimed;
+    float messageUntil;
+    Vector3 pickupPosition;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetInstance() { instance = null; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void Register()
+    {
+        SceneManager.sceneLoaded -= InstallInTemple;
+        SceneManager.sceneLoaded += InstallInTemple;
+    }
+
+    static void InstallInTemple(Scene scene, LoadSceneMode mode)
+    {
+        if (scene.name != "JungleSanctuary_Temple") return;
+        Vector3 position = new Vector3(-118f, .875f, 514f);
+        if (Physics.Raycast(new Vector3(position.x, 2.3f, position.z), Vector3.down, out var hit, 4f, ~0, QueryTriggerInteraction.Ignore))
+            position.y = hit.point.y + .13f;
+        PlaceOutside(position);
+        if (instance && instance.gameObject.scene != scene) SceneManager.MoveGameObjectToScene(instance.gameObject, scene);
+    }
+
+    // Called by the chamber setup once its doorway position is known.
+    public static void PlaceOutside(Vector3 position)
+    {
+        if (!instance)
+        {
+            var root = new GameObject("AADTHI - portable chamber torch");
+            instance = root.AddComponent<AadthiPortableTorch>();
+        }
+        instance.pickupPosition = position;
+        if (!instance.claimed && instance.torch) instance.torch.position = position;
+    }
+
+    void Start()
+    {
+        hero = FindAnyObjectByType<AadthiHeroMovement>();
+        map = FindAnyObjectByType<AadthiMapController>();
+        BuildTorch();
+    }
+
+    void BuildTorch()
+    {
+        torch = new GameObject("Handheld torch").transform;
+        torch.SetParent(transform, false);
+        torch.position = pickupPosition;
+        var wood = Material(new Color(.17f, .07f, .025f));
+        var wrap = Material(new Color(.23f, .16f, .10f));
+        var outer = Material(new Color(1f, .19f, .008f), new Color(2.6f, .3f, .01f));
+        var inner = Material(new Color(1f, .74f, .10f), new Color(4f, 1.7f, .08f));
+        Part(PrimitiveType.Cylinder, "Wooden shaft", torch, new Vector3(0, .25f, 0), new Vector3(.055f, .38f, .055f), wood);
+        Part(PrimitiveType.Cylinder, "Torch wrapping", torch, new Vector3(0, .57f, 0), new Vector3(.085f, .10f, .085f), wrap);
+        flameOuter = Part(PrimitiveType.Sphere, "Outer flame", torch, new Vector3(0, .75f, 0), new Vector3(.22f, .38f, .22f), outer);
+        flameInner = Part(PrimitiveType.Sphere, "Flame core", torch, new Vector3(0, .70f, 0), new Vector3(.12f, .22f, .12f), inner);
+        var lightObject = new GameObject("Flickering warm light");
+        lightObject.transform.SetParent(torch, false);
+        lightObject.transform.localPosition = new Vector3(0, .77f, 0);
+        flameLight = lightObject.AddComponent<Light>();
+        flameLight.type = LightType.Point;
+        flameLight.color = new Color(1f, .48f, .16f);
+        flameLight.range = 10f;
+        flameLight.intensity = 3.4f;
+        flameLight.shadows = LightShadows.Soft;
+    }
+
+    Material Material(Color color, Color emission = default)
+    {
+        var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        var material = new Material(shader);
+        generatedMaterials.Add(material);
+        material.color = color;
+        if (emission != default)
+        {
+            material.EnableKeyword("_EMISSION");
+            material.SetColor("_EmissionColor", emission);
+        }
+        return material;
+    }
+
+    void OnDestroy()
+    {
+        foreach (var material in generatedMaterials)
+            if (material) Destroy(material);
+        generatedMaterials.Clear();
+        if (instance == this) instance = null;
+    }
+
+    static Transform Part(PrimitiveType type, string name, Transform parent, Vector3 position, Vector3 scale, Material material)
+    {
+        var part = GameObject.CreatePrimitive(type);
+        part.name = name;
+        part.transform.SetParent(parent, false);
+        part.transform.localPosition = position;
+        part.transform.localScale = scale;
+        part.GetComponent<Renderer>().sharedMaterial = material;
+        var collider = part.GetComponent<Collider>();
+        if (collider) Destroy(collider);
+        return part.transform;
+    }
+
+    public bool TryClaim()
+    {
+        if (claimed || !hero || hero.IsDead || hero.UiInputBlocked || (map && map.IsOpen)) return false;
+        if (Vector3.Distance(hero.transform.position, pickupPosition) > 2.3f) return false;
+        claimed = true;
+        if (hero.animator && hero.animator.isHuman) hand = hero.animator.GetBoneTransform(HumanBodyBones.LeftHand);
+        messageUntil = Time.time + 3f;
+        return true;
+    }
+
+    void Update()
+    {
+        if (!hero) hero = FindAnyObjectByType<AadthiHeroMovement>();
+        if (!map) map = FindAnyObjectByType<AadthiMapController>();
+#if ENABLE_INPUT_SYSTEM
+        if (!claimed && Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame) TryClaim();
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        if (!claimed && Input.GetKeyDown(KeyCode.K)) TryClaim();
+#endif
+        float flicker = Mathf.PerlinNoise(Time.time * 6.7f, 0f);
+        if (flameLight) flameLight.intensity = 2.8f + flicker * 1.1f;
+        if (flameOuter) flameOuter.localScale = new Vector3(.19f + flicker * .04f, .34f + flicker * .11f, .19f + flicker * .04f);
+        if (flameInner) flameInner.localPosition = new Vector3(Mathf.Sin(Time.time * 8f) * .012f, .70f, 0);
+    }
+
+    void LateUpdate()
+    {
+        if (!claimed || !hero || !torch) return;
+        // The shaft passes through the palm, while the flame leans out and
+        // forward so it does not intersect the shoulder, hat or backpack.
+        Vector3 forward = Vector3.ProjectOnPlane(hero.transform.forward, Vector3.up).normalized;
+        if (forward.sqrMagnitude < .001f) forward = Vector3.forward;
+        Vector3 side = Vector3.Cross(Vector3.up, forward);
+        Vector3 axis = (Vector3.up - side * .58f + forward * .38f).normalized;
+        Vector3 grip = hand ? hand.position : hero.transform.position - side * .4f + Vector3.up;
+        torch.rotation = Quaternion.LookRotation(Vector3.Cross(side, axis), axis);
+        torch.position = grip - axis * .22f - side * .025f;
+    }
+
+    void OnGUI()
+    {
+        if (!hero || hero.UiInputBlocked || (map && map.IsOpen)) return;
+        string text = !claimed && Vector3.Distance(hero.transform.position, pickupPosition) <= 2.3f
+            ? "[K] TAKE TORCH" : claimed && Time.time < messageUntil ? "TORCH TAKEN" : null;
+        if (text == null) return;
+        var style = new GUIStyle(GUI.skin.box) { fontSize = 16, alignment = TextAnchor.MiddleCenter };
+        GUI.Box(new Rect(Screen.width * .5f - 130, Screen.height * .75f, 260, 40), text, style);
+    }
+}

@@ -1,0 +1,185 @@
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+// One instance is attached to the hero when a bear drops a medkit.
+public sealed class AadthiMedkit : MonoBehaviour
+{
+    public int Count { get; private set; }
+    JungleHealth health;
+    AadthiHeroMovement hero;
+    string message;
+    float messageUntil;
+
+    void Awake()
+    {
+        health = GetComponent<JungleHealth>();
+        hero = GetComponent<AadthiHeroMovement>();
+    }
+
+    public static void DropFromBear(Transform bear, AadthiHeroMovement player)
+    {
+        if (!bear || !player || !player.GetComponent<JungleHealth>()) return;
+        var inventory = player.GetComponent<AadthiMedkit>();
+        if (!inventory) inventory = player.gameObject.AddComponent<AadthiMedkit>();
+        var drop = new GameObject("Bear Medkit Pickup").AddComponent<AadthiMedkitPickup>();
+        drop.Initialize(bear, inventory);
+    }
+
+    public void Collect()
+    {
+        Count += 2;
+        ShowMessage("2 MEDKITS PICKED UP  •  Press Q to heal");
+    }
+
+    public bool TryUse()
+    {
+        if (Count <= 0 || !health || health.IsDefeated || !hero || hero.IsDead) return false;
+        if (health.CurrentHealth >= health.maximumHealth)
+        {
+            ShowMessage("HEALTH FULL  •  Medkit saved");
+            return false;
+        }
+        if (!health.Heal(150f)) return false;
+        Count--;
+        ShowMessage("MEDKIT USED  •  Health restored");
+        return true;
+    }
+
+    void ShowMessage(string value) { message = value; messageUntil = Time.unscaledTime + 3f; }
+
+    void Update()
+    {
+        if (!hero || hero.UiInputBlocked || hero.IsDead) return;
+#if ENABLE_INPUT_SYSTEM
+        if (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) TryUse();
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        if (Input.GetKeyDown(KeyCode.Q)) TryUse();
+#endif
+    }
+
+    void OnGUI()
+    {
+        if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
+        float width = Mathf.Min(320f, Screen.width - 20f);
+        if (width <= 0f) return;
+        var old = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, .7f);
+        GUI.Box(new Rect(Screen.width - width - 10f, 18f, width, 55f), GUIContent.none);
+        GUI.color = Color.white;
+        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
+        string text = Time.unscaledTime < messageUntil ? message : "MEDKIT  " + Count + "    •    Q  HEAL";
+        GUI.Label(new Rect(Screen.width - width - 5f, 20f, width - 10f, 50f), text, style);
+        GUI.color = old;
+    }
+}
+
+public sealed class AadthiMedkitPickup : MonoBehaviour
+{
+    AadthiMedkit inventory;
+    Vector3 basePosition;
+    float pickupAfter;
+    bool collected;
+    Material caseMaterial, crossMaterial, handleMaterial;
+
+    public void Initialize(Transform bear, AadthiMedkit owner)
+    {
+        inventory = owner;
+        // Drop beside the bear rather than under its body or player capsule.
+        Vector3 position = bear.position + bear.right * 1.1f;
+        var hits = Physics.RaycastAll(position + Vector3.up * 4f, Vector3.down, 10f, ~0, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+        foreach (var hit in hits)
+        {
+            if (hit.collider.transform.IsChildOf(bear) || hit.collider.transform.IsChildOf(owner.transform)) continue;
+            if (hit.normal.y < .5f) continue;
+            position.y = hit.point.y;
+            break;
+        }
+        basePosition = position + Vector3.up * .28f;
+        transform.position = basePosition;
+        pickupAfter = Time.time + 1f;
+        caseMaterial = MakeMaterial(new Color(.86f, .87f, .77f));
+        crossMaterial = MakeMaterial(new Color(.75f, .08f, .06f));
+        handleMaterial = MakeMaterial(new Color(.18f, .20f, .17f));
+        Part("Case", Vector3.zero, new Vector3(.60f, .35f, .30f), caseMaterial);
+        Part("Handle", new Vector3(0f, .205f, 0f), new Vector3(.24f, .06f, .07f), handleMaterial);
+        // Cross on the lid faces upwards and remains easy to identify from above.
+        Part("Cross horizontal", new Vector3(0f, .178f, 0f), new Vector3(.28f, .012f, .08f), crossMaterial);
+        Part("Cross vertical", new Vector3(0f, .179f, 0f), new Vector3(.08f, .012f, .22f), crossMaterial);
+        // The front cross is visible at ground level as well as from above.
+        Part("Front cross horizontal", new Vector3(0f, 0f, -.151f), new Vector3(.26f, .07f, .012f), crossMaterial);
+        Part("Front cross vertical", new Vector3(0f, 0f, -.152f), new Vector3(.07f, .24f, .012f), crossMaterial);
+    }
+
+    Material MakeMaterial(Color color)
+    {
+        var shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (!shader) shader = Shader.Find("Standard");
+        if (!shader) shader = Shader.Find("Sprites/Default");
+        var material = new Material(shader); material.color = color; return material;
+    }
+    void Part(string partName, Vector3 offset, Vector3 size, Material material)
+    {
+        var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        part.name = partName; part.transform.SetParent(transform, false);
+        part.transform.localPosition = offset; part.transform.localScale = size;
+        var collider = part.GetComponent<Collider>(); if (collider) Destroy(collider);
+        part.GetComponent<Renderer>().sharedMaterial = material;
+    }
+    void Update()
+    {
+        if (!inventory) { Destroy(gameObject); return; }
+        transform.position = basePosition + Vector3.up * (.035f * Mathf.Sin(Time.time * 2f));
+        transform.Rotate(0f, 35f * Time.deltaTime, 0f, Space.World);
+#if ENABLE_INPUT_SYSTEM
+        if (Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame) TryClaim();
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        if (Input.GetKeyDown(KeyCode.T)) TryClaim();
+#endif
+    }
+
+    public bool CanClaim
+    {
+        get
+        {
+            if (collected || !inventory || Time.time < pickupAfter) return false;
+            var health = inventory.GetComponent<JungleHealth>();
+            var hero = inventory.GetComponent<AadthiHeroMovement>();
+            return health && !health.IsDefeated && hero && !hero.IsDead && !hero.UiInputBlocked &&
+                Vector3.Distance(inventory.transform.position, basePosition) < 1.4f;
+        }
+    }
+
+    public bool TryClaim()
+    {
+        if (!CanClaim) return false;
+        collected = true;
+        inventory.Collect();
+        Destroy(gameObject);
+        return true;
+    }
+
+    void OnGUI()
+    {
+        if (!CanClaim) return;
+        float width = Mathf.Min(300f, Screen.width - 20f);
+        if (width <= 0f) return;
+        var old = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, .7f);
+        var box = new Rect((Screen.width - width) * .5f, Screen.height - 150f, width, 42f);
+        GUI.Box(box, GUIContent.none);
+        GUI.color = Color.white;
+        var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15 };
+        GUI.Label(box, "T  CLAIM 2 MEDKITS", style);
+        GUI.color = old;
+    }
+    void OnDestroy()
+    {
+        if (caseMaterial) Destroy(caseMaterial);
+        if (crossMaterial) Destroy(crossMaterial);
+        if (handleMaterial) Destroy(handleMaterial);
+    }
+}
+
