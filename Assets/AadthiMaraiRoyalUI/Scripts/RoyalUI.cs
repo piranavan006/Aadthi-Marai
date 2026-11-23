@@ -75,8 +75,8 @@ public class RoyalUI : MonoBehaviour {
  {"previewTitle",new[]{"UI JOURNEY COMPLETE","UI பயணம் நிறைவடைந்தது","UI ගමන සම්පූර්ණයි"}},
  {"previewBody",new[]{"Gameplay is not connected in this UI-only project.\nThis is a HUD preview, not a playable level.\nAssign a gameplay scene and character prefabs on RoyalUI to enable the real journey.","இந்த UI திட்டத்தில் விளையாட்டு இணைக்கப்படவில்லை.\nஇது HUD முன்னோட்டம்; விளையாடக்கூடிய நிலை அல்ல.\nRoyalUI இல் விளையாட்டுக் காட்சியையும் கதாபாத்திரங்களையும் இணைக்கவும்.","මෙම UI ව්‍යාපෘතියට ක්‍රීඩාව සම්බන්ධ කර නැත.\nමෙය HUD පෙරදසුනකි; ක්‍රීඩා කළ හැකි මට්ටමක් නොවේ.\nRoyalUI වෙත ක්‍රීඩා දර්ශනය සහ චරිත සම්බන්ධ කරන්න."}},
  {"return",new[]{"RETURN TO HOME","முகப்புக்குத் திரும்பு","මුල් පිටුවට"}},
- {"exitTitle",new[]{"END YOUR AUDIENCE?","விடைபெற விரும்புகிறீர்களா?","ඔබට පිටවීමට අවශ්‍යද?"}},
- {"exitBody",new[]{"Your saved profile will remain on this device.","உங்கள் விவரம் இந்தச் சாதனத்தில் இருக்கும்.","සුරැකි පැතිකඩ මෙම උපාංගයේ පවතිනු ඇත."}},
+ {"exitTitle",new[]{"RETURN TO ACCOUNT?","கணக்குப் பக்கத்திற்குத் திரும்பவா?","ගිණුම් පිටුවට ආපසු යන්නද?"}},
+ {"exitBody",new[]{"Return to account selection. Your profile stays on this device.","கணக்குத் தேர்வுக்குத் திரும்புங்கள். உங்கள் விவரம் இச்சாதனத்தில் இருக்கும்.","ගිණුම් තේරීමට යන්න. ඔබේ පැතිකඩ මෙම උපාංගයේ සුරැකේ."}},
  {"cancel",new[]{"CANCEL","ரத்துசெய்","අවලංගු කරන්න"}},
  {"exitEditor",new[]{"Exit requested. The Editor remains open; use Stop to leave Play Mode.","வெளியேறக் கோரப்பட்டது. Play Mode நிறுத்த Stop அழுத்தவும்.","පිටවීම ඉල්ලා ඇත. Play Mode අවසන් කිරීමට Stop ඔබන්න."}}
  };
@@ -96,7 +96,7 @@ public class RoyalUI : MonoBehaviour {
   Bind("SettingsButton",()=>Show("Settings"));
   Bind("ExitButton",()=>Show("Exit"));
   Bind("CancelExit",()=>Show("Home"));
-  Bind("ConfirmExit",()=>{ if(Application.isEditor) { errorKey="exitEditor"; RefreshText(); } else Application.Quit(); });
+  Bind("ConfirmExit",()=>{errorKey="";var flow=GetComponent<RoyalAccountFlow>();if(flow)flow.ChangeAccount();else Show("Home");});
   Bind("ProfileBack",()=>{var f=GetComponent<RoyalAccountFlow>();if(f)f.BackFromName();else Show("Home");}); Bind("ProfileContinue",()=>{var f=GetComponent<RoyalAccountFlow>();if(f)f.SubmitName();else SubmitProfile();});
   Bind("MaleSelect",()=>SelectCharacter("Male")); Bind("FemaleSelect",()=>SelectCharacter("Female"));
   Bind("CharacterBack",()=>Show("Profile"));
@@ -183,10 +183,10 @@ public class RoyalUI : MonoBehaviour {
 
  void OnJourneyLoaded(Scene scene,LoadSceneMode mode) {
   var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.SetLoading(false);
-  SceneManager.sceneLoaded-=OnJourneyLoaded;var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.HandleSceneLoaded(scene);Show("Preview");demo.SetActive(false);
-  var bg=Find<RectTransform>("Atmosphere");if(bg)bg.gameObject.SetActive(false);
-  // Controllers and spawn locations belong to the gameplay scene; never instantiate an unconfigured hero here.
-  var events=Find<EventSystem>("RoyalEventSystem");if(events)events.gameObject.SetActive(!UnityEngine.Object.FindObjectsByType<EventSystem>(FindObjectsSortMode.None).Any(e=>e!=events&&e.isActiveAndEnabled));
+  SceneManager.sceneLoaded-=OnJourneyLoaded;
+  var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.HandleSceneLoaded(scene);
+  // The adventure scene provides its own HUD and player controller.
+  Destroy(gameObject);
  }
  void ReturnHome(){Show("Home");var bg=Find<RectTransform>("Atmosphere");if(bg)bg.gameObject.SetActive(true);}
  void OnDestroy(){SceneManager.sceneLoaded-=OnJourneyLoaded;}

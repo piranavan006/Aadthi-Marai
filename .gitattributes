@@ -1,0 +1,5 @@
+*.unity filter=lfs diff=lfs merge=lfs -text
+TempleReference/Assets/Temple/Scenes/*.unity filter=lfs diff=lfs merge=lfs -text
+*.fbx filter=lfs diff=lfs merge=lfs -text
+*.prefab filter=lfs diff=lfs merge=lfs -text
+**/NagaBodies.asset filter=lfs diff=lfs merge=lfs -text

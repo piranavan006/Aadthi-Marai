@@ -1,14 +1,17 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+#if AADTHI_UNITY_AUTH
 using Unity.Services.Core;
 using Unity.Services.Authentication;
+#endif
 using UnityEngine;
 namespace AadthiMarai.Royal {
 public sealed class RoyalSocialAuth : MonoBehaviour {
  public RoyalSocialTokenSource googleTokenSource,facebookTokenSource;
  public string CurrentProvider { get; private set; }
  public string CurrentUserId { get; private set; }
+#if AADTHI_UNITY_AUTH
  public bool IsAuthorized => UnityServices.State==ServicesInitializationState.Initialized&&AuthenticationService.Instance.IsAuthorized&&!string.IsNullOrEmpty(CurrentUserId);
  RoyalSocialTokenSource Source(string provider) => provider=="Google"?googleTokenSource:provider=="Facebook"?facebookTokenSource:null;
  public bool IsAvailable(string provider) { var source=Source(provider);return source&&source.IsConfigured; }
@@ -35,6 +38,15 @@ public sealed class RoyalSocialAuth : MonoBehaviour {
   if(googleTokenSource)googleTokenSource.SignOut();if(facebookTokenSource)facebookTokenSource.SignOut();
   CurrentProvider=null;CurrentUserId=null;
  }
+#else
+ // Guest mode remains available until Unity Authentication and provider adapters are configured.
+ public bool IsAuthorized => false;
+ public bool IsAvailable(string provider) => false;
+ public Task<string> SignInAsync(string provider,CancellationToken cancellation,bool restore=false) {
+  return Task.FromException<string>(new InvalidOperationException("ProviderNotConfigured"));
+ }
+ public void SignOut() { CurrentProvider=null;CurrentUserId=null; }
+#endif
 }
 }
 

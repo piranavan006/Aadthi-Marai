@@ -1,0 +1,134 @@
+{
+  "minX": -780.0,
+  "minZ": -180.0,
+  "size": 920.0,
+  "maxX": 140.0,
+  "maxZ": 740.0,
+  "landmarks": [
+    {
+      "id": "region-01",
+      "label": "Trailhead jungle",
+      "category": "jungle",
+      "position": [
+        -0.682689667,
+        15.2618475,
+        8.283562
+      ]
+    },
+    {
+      "id": "region-08",
+      "label": "Shadowfen",
+      "category": "jungle",
+      "position": [
+        -90.12697,
+        13.606966,
+        7.0442276
+      ]
+    },
+    {
+      "id": "region-11",
+      "label": "Dreadwood",
+      "category": "jungle",
+      "position": [
+        -170.815643,
+        14.2331228,
+        8.886478
+      ]
+    },
+    {
+      "id": "region-12",
+      "label": "Dreadwood wilderness",
+      "category": "jungle",
+      "position": [
+        -231.71991,
+        17.16524,
+        8.436584
+      ]
+    },
+    {
+      "id": "region-13",
+      "label": "Rootbound sanctuary",
+      "category": "jungle",
+      "position": [
+        -390.553925,
+        23.86986,
+        10.83107
+      ]
+    },
+    {
+      "id": "region-14",
+      "label": "Nightfall ruins",
+      "category": "jungle",
+      "position": [
+        -510.631134,
+        16.5118561,
+        10.6102829
+      ]
+    },
+    {
+      "id": "region-15",
+      "label": "Lost village",
+      "category": "jungle",
+      "position": [
+        -630.3164,
+        14.2611475,
+        10.3401451
+      ]
+    },
+    {
+      "id": "trailhead",
+      "label": "Trail entrance",
+      "category": "camp",
+      "position": [
+        -9.026,
+        1.8,
+        -32.0
+      ]
+    },
+    {
+      "id": "temple-gate",
+      "label": "Temple main gate",
+      "category": "temple",
+      "position": [
+        -260.0,
+        2.85000014,
+        280.52
+      ]
+    },
+    {
+      "id": "temple",
+      "label": "Sacred temple",
+      "category": "temple",
+      "position": [
+        -260.0,
+        2.86,
+        320.0
+      ]
+    },
+    {
+      "id": "temple-trail",
+      "label": "Temple approach",
+      "category": "trail",
+      "position": [
+        -260.0,
+        0.5,
+        155.0
+      ]
+    },
+    {
+      "id": "crossing",
+      "label": "Broken river crossing",
+      "category": "bridge",
+      "position": [
+        5.78557158,
+        2.4,
+        9.262524
+      ]
+    }
+  ],
+  "treeGroups": 2514,
+  "terrainPieces": 21,
+  "paintedPathRuns": 833,
+  "structureFootprints": 3723,
+  "sourceScene": "Assets/Scenes/JungleSanctuary_Temple.unity"
+}
