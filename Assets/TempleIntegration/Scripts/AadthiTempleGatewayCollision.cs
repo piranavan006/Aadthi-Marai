@@ -18,6 +18,17 @@ public static class AadthiTempleGatewayCollision
     {
         if (scene.name != "JungleSanctuary_Temple") return;
         var roots = scene.GetRootGameObjects();
+        foreach (var root in roots)
+        foreach (var wall in root.GetComponentsInChildren<BoxCollider>(true))
+        {
+            if (!wall.name.Contains("masonry bay") || !wall.transform.parent ||
+                wall.transform.parent.name != "Outer temple precinct wall - front entrance only") continue;
+            // The visible stonework projects beyond the original 2.4m collider.
+            // Widen only the depth of solid wall bays; leave the gateway and doors alone.
+            var size = wall.size;
+            size.z = Mathf.Max(size.z, 4.5f);
+            wall.size = size;
+        }
         foreach (var root in roots) if (root.name == CollisionRoot) return;
 
         GameObject collisionRoot = null;

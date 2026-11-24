@@ -1,0 +1,96 @@
+PASS: First launch opens account choice before Home
+PASS: Home is guarded before account setup
+PASS: Account controls in bounds at 1920x1080
+PASS: Google button is reachable
+PASS: Unconfigured Google cannot create a false authenticated profile
+PASS: Facebook button is reachable
+PASS: Unconfigured Facebook shows a useful message
+PASS: Guest button is reachable
+PASS: Guest opens separate Name page
+PASS: Exact English name question
+PASS: Name Next reachable
+PASS: Short name rejected clearly
+PASS: Unsupported name punctuation rejected
+PASS: Name controls in bounds at 1920x1080
+PASS: Name saved, Next opens Age page
+PASS: Exact English age question
+PASS: Complete setup reachable
+PASS: Incomplete date rejected clearly
+PASS: Date below one-year age cannot complete setup
+PASS: Leap-year February supports day 29
+PASS: Non-leap year safely clamps February to day 28
+PASS: DOB computes age accurately
+PASS: Age controls in bounds at 1920x1080
+PASS: DOB month dropdown opens
+PASS: Age label immediately localized: 1
+PASS: Age Back returns to Name: 1
+PASS: Name label immediately localized: 1
+PASS: Indic player name accepted: 1
+PASS: Native Indic input has no duplicate TMP glyph rendering: 1
+PASS: Age label immediately localized: 2
+PASS: Age Back returns to Name: 2
+PASS: Name label immediately localized: 2
+PASS: Indic player name accepted: 2
+PASS: Native Indic input has no duplicate TMP glyph rendering: 2
+PASS: Completed account opens the Main Menu
+PASS: DOB and onboarding state saved per account
+PASS: Local Player ID persists
+PASS: Home Play reachable
+PASS: Play opens CONTINUE / NEW GAME, with Continue disabled without a save
+PASS: Play options keeps exactly the Home branding size and position
+PASS: Continue reuses the identical gold button sprite
+PASS: New Game is reachable
+PASS: Missing new-game level is reported on Play options
+PASS: Real checkpoint data enables Continue
+PASS: Adventure save is scoped to the player
+PASS: Continue is reachable with a saved checkpoint
+PASS: Unavailable saved level is reported without erasing progress
+PASS: Existing save triggers new-game replacement confirmation
+PASS: Cancel preserves the saved adventure
+PASS: Missing destination cannot erase a saved adventure
+PASS: Malformed checkpoint does not enable Continue
+PASS: Continue/New Game localized: 1
+PASS: Continue/New Game localized: 2
+PASS: Play menu Tamil/Sinhala glyph coverage
+PASS: Play options Back is reachable
+PASS: Play options Back returns Home
+PASS: How to Play still opens
+PASS: Nine gameplay controls preserved
+PASS: Guide Back returns to Main Menu
+PASS: Audio settings persist
+PASS: Gold button hover animation remains
+PASS: Exit dialog opens
+PASS: Exit Cancel returns Home
+PASS: Returning completed Guest skips onboarding
+PASS: Change Account control reachable
+PASS: Change Account returns to provider choice
+PASS: Account Tamil language updates
+PASS: Account Sinhala language updates
+PASS: Same Guest retains saved profile after account change
+PASS: TMP fallback covers all new Tamil and Sinhala phrase glyphs
+PASS: No missing scripts
+PASS: Exactly one EventSystem before scene load
+PASS: Home controls in bounds at 1280x720
+PASS: PlayOptions controls in bounds at 1280x720
+PASS: NewGameConfirm controls in bounds at 1280x720
+PASS: Profile controls in bounds at 1280x720
+PASS: AgeSetup controls in bounds at 1280x720
+PASS: Settings controls in bounds at 1280x720
+PASS: Guide controls in bounds at 1280x720
+PASS: Account controls in bounds at 1280x720
+PASS: Play choice opens before game loading
+PASS: New Game launches the assigned scene
+PASS: Play shows a blocking loading overlay
+PASS: Play loads the assigned scene directly and displays HUD only
+PASS: Loading overlay and menu background close after scene load
+PASS: Gameplay EventSystem handoff avoids duplicate active systems
+PASS: Gameplay HUD changes language
+PASS: Gameplay HUD supports Sinhala
+PASS: Gameplay receives a New Game launch request
+PASS: Continue enabled after gameplay writes a checkpoint
+PASS: Continue loads the saved scene and passes exact checkpoint data to gameplay
+PASS: Continue preserves saved checkpoint
+PASS: New Game asks before replacing the existing checkpoint
+PASS: Confirmed New Game clears only the adventure checkpoint after successful scene load
+PASS: New Game preserves player profile
+PASS: Repeated New Game/Continue scene loads retain one EventSystem

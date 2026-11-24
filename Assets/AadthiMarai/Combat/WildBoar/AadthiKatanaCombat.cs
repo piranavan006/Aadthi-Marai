@@ -54,7 +54,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     }
     void Update()
     {
-        if (movement.IsDead || movement.UiInputBlocked) { Cancel(); return; }
+        if (movement.IsDead || movement.UiInputBlocked || movement.IsReactingToImpact || movement.IsZiplining) { Cancel(); return; }
 #if ENABLE_INPUT_SYSTEM
         if ((Mouse.current!=null && Mouse.current.leftButton.wasPressedThisFrame)
             || (Keyboard.current!=null && Keyboard.current.jKey.wasPressedThisFrame)) TryAttack();

@@ -476,7 +476,8 @@ public sealed class TempleGuardianMission : MonoBehaviour
     {
         shrine=new GameObject("Trial of three spirits shrine");shrine.transform.position=ShrinePosition;
         MakeCube("Ancient tablet",new Vector3(0,.7f,2f),new Vector3(2f,1.4f,.25f),shrine.transform,new Color(.31f,.28f,.22f));
-        var positions = new Vector3[] {new Vector3(-3.7f,.5f,-3.5f),new Vector3(3.7f,.5f,-3.5f),new Vector3(0,.5f,-6.5f)};
+        // Keep the third clue on the temple bank, clear of the encircling river.
+        var positions = new Vector3[] {new Vector3(-3.7f,.5f,-3.5f),new Vector3(3.7f,.5f,-3.5f),new Vector3(-4.8f,.5f,-1.2f)};
         for(int i=0;i<3;i++)
         {
             var clue=MakeStone("Carved clue " + (i+1),positions[i],new Vector3(.7f,.5f,.7f)); clueStones[i]=clue.transform;
