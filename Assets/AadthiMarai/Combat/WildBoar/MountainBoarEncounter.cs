@@ -24,9 +24,9 @@ public sealed class MountainBoarEncounter : MonoBehaviour
     JungleHealth playerHealth;
     Vector3 home,chargeDirection,gateStart,corpseStart,corpseEnd,planarVelocity,bearSpineRestLocalPosition;
     Quaternion homeRotation;
-    float phaseUntil,verticalSpeed,defeatedAt,hitAt=-10f,nextHit,attackStarted,chargeStarted;
+    float phaseUntil,verticalSpeed,defeatedAt,hitAt=-10f,nextHit,attackStarted,chargeStarted,staggerUntil;
     const float ChargeDuration=.48f;
-    bool chargeConnected;
+    bool chargeConnected, attackLeft;
     int animState;
     Transform bearHead, bearSpine, bearFrontLeft, bearFrontLeftLower, bearFrontRight, bearFrontRightLower, bearRearLeft, bearRearLeftLower, bearRearRight, bearRearRightLower;
     bool runningApproach;
@@ -72,7 +72,12 @@ public sealed class MountainBoarEncounter : MonoBehaviour
             Vector3 away=Vector3.ProjectOnPlane(transform.position-player.transform.position,Vector3.up).normalized;
             if(away.sqrMagnitude<.1f)away=transform.right;corpseStart=transform.position;corpseEnd=corpseStart+away*.85f;
         }
-        else if(State==Phase.Guarding || State==Phase.Returning) BeginWarning();
+        else
+        {
+            // A hit briefly checks pursuit, without cancelling a committed attack.
+            if(State!=Phase.Warning && State!=Phase.Charging)staggerUntil=Time.time+.22f;
+            if(State==Phase.Guarding || State==Phase.Returning){State=Phase.Approaching;phaseUntil=Time.time+.35f;}
+        }
         return true;
     }
     void Animate(string state,float speed=1)
@@ -84,12 +89,12 @@ public sealed class MountainBoarEncounter : MonoBehaviour
     static float FlatDistance(Vector3 a,Vector3 b)=>Vector3.ProjectOnPlane(a-b,Vector3.up).magnitude;
     void BeginWarning()
     {
-        State=Phase.Warning;phaseUntil=Time.time+.92f;attackStarted=Time.time;Animate("Bear_Attack",.9f);
+        attackLeft=(Charges%2==0);State=Phase.Warning;phaseUntil=Time.time+.92f;attackStarted=Time.time;Animate("Bear_Attack",.9f);
     }
     void BeginRecovery()
     {
         // Keep playing the visible swipe even when collision ends the charge early.
-        State=Phase.Recovering;phaseUntil=Time.time+1.35f;
+        State=Phase.Recovering;phaseUntil=Time.time+1.08f;
     }
     void Update()
     {
@@ -118,6 +123,11 @@ public sealed class MountainBoarEncounter : MonoBehaviour
             else {State=Phase.Guarding;transform.rotation=homeRotation;}
             Animate(motion.sqrMagnitude>0?"Bear_Walk":"Bear_Idle",motion.sqrMagnitude>0?1.25f:1f);
         }
+        else if(Time.time<staggerUntil && State!=Phase.Warning && State!=Phase.Charging)
+        {
+            // A short backward brace makes a successful cut readable.
+            motion=-transform.forward*.85f;Animate("Bear_Idle");
+        }
         else switch(State)
         {
             case Phase.Guarding:
@@ -131,8 +141,10 @@ public sealed class MountainBoarEncounter : MonoBehaviour
                     // a small buffer to prevent rapid walk/run switching.
                     if(distance>7f)runningApproach=true;
                     else if(distance<5.5f)runningApproach=false;
-                    motion=Vector3.ProjectOnPlane(player.transform.position-transform.position,Vector3.up).normalized*(runningApproach?3.1f:2.05f);
-                    Animate(runningApproach?"Bear_Run":"Bear_Walk",runningApproach?.85f:1.25f);
+                    // Hold a little space while waiting for the attack tell,
+                    // instead of walking through the player's capsule.
+                    motion=distance>2.7f ? Vector3.ProjectOnPlane(player.transform.position-transform.position,Vector3.up).normalized*(runningApproach?3.1f:2.05f) : Vector3.zero;
+                    Animate(motion.sqrMagnitude>.001f?(runningApproach?"Bear_Run":"Bear_Walk"):"Bear_Idle",motion.sqrMagnitude>.001f?(runningApproach?.85f:1.25f):1f);
                 }break;
             case Phase.Warning:
                 // Turn only during the first half of the tell. A sidestep can evade the locked charge.
@@ -145,15 +157,35 @@ public sealed class MountainBoarEncounter : MonoBehaviour
                 // A bear plants its feet before pushing off. Ease the short lunge
                 // in and out rather than jumping instantly to full speed.
                 float chargeProgress=Mathf.Clamp01((Time.time-chargeStarted)/ChargeDuration);
-                motion=chargeDirection*(3.8f*Mathf.Sin(Mathf.PI*chargeProgress));
-                if(!chargeConnected && distance<2.1f && Mathf.Abs(player.transform.position.y-transform.position.y)<1.8f && HasContact())
-                {float before=playerHealth.CurrentHealth;playerHealth.Damage(attackDamage);chargeConnected=true;if(playerHealth.CurrentHealth<before)SuccessfulCharges++;}
+                float chargeSpeed=4.4f*Mathf.Sin(Mathf.PI*chargeProgress);
+                // Keep the models apart while still allowing a close paw hit.
+                // Only limit forward motion when the hero is in the charge path;
+                // a successful sidestep must remain an effective dodge.
+                Vector3 towardPlayer=Vector3.ProjectOnPlane(player.transform.position-transform.position,Vector3.up);
+                if(towardPlayer.sqrMagnitude>.0001f && Vector3.Dot(chargeDirection,towardPlayer.normalized)>.7f)
+                    chargeSpeed=Mathf.Min(chargeSpeed,Mathf.Max(0f,distance-1.5f)/Mathf.Max(Time.deltaTime,.0001f));
+                motion=chargeDirection*chargeSpeed;
+                // Land the hit during the visible forward paw swing, only in
+                // front of the bear. A sidestep can evade it.
+                bool inFront=towardPlayer.sqrMagnitude>.001f && Vector3.Dot(chargeDirection,towardPlayer.normalized)>.45f;
+                if(!chargeConnected && chargeProgress>=.20f && distance<2.1f && inFront
+                    && Mathf.Abs(player.transform.position.y-transform.position.y)<1.8f && HasContact())
+                {
+                    float before=playerHealth.CurrentHealth;
+                    playerHealth.Damage(attackDamage);
+                    chargeConnected=true;
+                    if(playerHealth.CurrentHealth<before)
+                    {
+                        SuccessfulCharges++;
+                        if(!playerHealth.IsDefeated) player.ApplyBearImpact(chargeDirection);
+                    }
+                }
                 if(Time.time>=phaseUntil || FlatDistance(transform.position,home)>leashRadius-1f)BeginRecovery();break;
             case Phase.Recovering:
-                if(Time.time-attackStarted>=1.45f)Animate("Bear_Idle");
+                if(Time.time-attackStarted>=1.62f)Animate("Bear_Idle");
                 if(Time.time>=phaseUntil){State=Phase.Approaching;phaseUntil=Time.time+.15f;}break;
         }
-        if(motion.sqrMagnitude>.001f && State!=Phase.Charging)Face(transform.position+motion,130);
+        if(motion.sqrMagnitude>.001f && State!=Phase.Charging && Time.time>=staggerUntil)Face(transform.position+motion,130);
         // Smooth pursuit and the stop before the strike while preserving the
         // authored charge curve and CharacterController collision handling.
         Vector3 desired=Vector3.ProjectOnPlane(motion,Vector3.up);
@@ -191,26 +223,33 @@ public sealed class MountainBoarEncounter : MonoBehaviour
             if(bearSpine)bearSpine.rotation=Quaternion.AngleAxis(1.2f*Mathf.Sin(Time.time*1.1f),transform.right)*bearSpine.rotation;
             if(bearHead)bearHead.rotation=Quaternion.AngleAxis(4f*Mathf.Sin(Time.time*.7f),transform.up)*bearHead.rotation;
         }
-        else if(State==Phase.Warning || State==Phase.Charging || (State==Phase.Recovering && Time.time-attackStarted<1.45f))
+        else if(State==Phase.Warning || State==Phase.Charging || (State==Phase.Recovering && Time.time-attackStarted<1.62f))
         {
-            // Rise onto the hind legs during the warning, then bring both
-            // forepaws inward as the existing charge reaches its contact point.
-            // The imported clip still supplies secondary asymmetry and recovery.
+            // The bear first plants its hind legs and rises, then reaches
+            // with one forepaw and follows through with its body.  The second
+            // paw braces, like the close standing grapple in the reference.
+            // Timing is tied to the real charge, not to the looping clip.
             float elapsed=Time.time-attackStarted;
-            float rise=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.08f,.66f,elapsed));
-            float settle=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.12f,1.45f,elapsed));
+            float rise=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.04f,.70f,elapsed));
+            float settle=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.16f,1.62f,elapsed));
             float upright=rise*settle;
-            float clinch=Mathf.Sin(Mathf.PI*Mathf.Clamp01((elapsed-.76f)/.60f))*upright;
-            float rearAngle=55f*upright-8f*clinch;
+            float windup=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.42f,.80f,elapsed))
+                *(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.90f,1.07f,elapsed)));
+            float strike=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.84f,1.04f,elapsed))
+                *(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.13f,1.46f,elapsed)));
+            float side=attackLeft?1f:-1f;
+            float rearAngle=55f*upright-13f*strike;
             if(bearSpine)
             {
-                // The spine pivot is forward of the hips. Restore the animated
-                // hip anchor after tilting it so the rear feet do not sink.
+                // This rig's torso pivot is forward of the hips. Preserve the
+                // hind-leg anchor when the torso rises, including on recovery.
                 Vector3 hipBefore=Vector3.zero;
                 int hipCount=0;
                 if(bearRearLeft){hipBefore+=bearRearLeft.position;hipCount++;}
                 if(bearRearRight){hipBefore+=bearRearRight.position;hipCount++;}
                 bearSpine.rotation=Quaternion.AngleAxis(-rearAngle,transform.right)*bearSpine.rotation;
+                bearSpine.rotation=Quaternion.AngleAxis(side*(8f*windup-13f*strike),transform.up)*bearSpine.rotation;
+                bearSpine.rotation=Quaternion.AngleAxis(side*(4f*windup-6f*strike),transform.forward)*bearSpine.rotation;
                 if(hipCount>0)
                 {
                     Vector3 hipAfter=Vector3.zero;
@@ -219,23 +258,39 @@ public sealed class MountainBoarEncounter : MonoBehaviour
                     bearSpine.position+=(hipBefore-hipAfter)/hipCount;
                 }
             }
-            if(bearHead)bearHead.rotation=Quaternion.AngleAxis(30f*upright-7f*clinch,transform.right)*bearHead.rotation;
-            // Counter the torso rotation on the rear legs so the stance stays
-            // approximately planted; this simple imported rig has no foot IK.
+            if(bearHead)
+            {
+                bearHead.rotation=Quaternion.AngleAxis(26f*upright-8f*strike,transform.right)*bearHead.rotation;
+                bearHead.rotation=Quaternion.AngleAxis(-side*3f*strike,transform.up)*bearHead.rotation;
+            }
             if(bearRearLeft)bearRearLeft.rotation=Quaternion.AngleAxis(rearAngle,transform.right)*bearRearLeft.rotation;
             if(bearRearRight)bearRearRight.rotation=Quaternion.AngleAxis(rearAngle,transform.right)*bearRearRight.rotation;
+            float leftStrike=side>0?strike:.42f*strike;
+            float rightStrike=side<0?strike:.42f*strike;
+            float leftWindup=side>0?windup:.3f*windup;
+            float rightWindup=side<0?windup:.3f*windup;
             if(bearFrontLeft)
             {
-                bearFrontLeft.rotation=Quaternion.AngleAxis(32f*upright-6f*clinch-7f*clinch,transform.right)*bearFrontLeft.rotation;
-                bearFrontLeft.rotation=Quaternion.AngleAxis(20f*clinch,transform.forward)*bearFrontLeft.rotation;
+                bearFrontLeft.rotation=Quaternion.AngleAxis(31f*upright+21f*leftWindup-40f*leftStrike,transform.right)*bearFrontLeft.rotation;
+                bearFrontLeft.rotation=Quaternion.AngleAxis(8f*upright-9f*leftWindup+32f*leftStrike,transform.forward)*bearFrontLeft.rotation;
             }
             if(bearFrontRight)
             {
-                bearFrontRight.rotation=Quaternion.AngleAxis(32f*upright-6f*clinch+7f*clinch,transform.right)*bearFrontRight.rotation;
-                bearFrontRight.rotation=Quaternion.AngleAxis(-20f*clinch,transform.forward)*bearFrontRight.rotation;
+                bearFrontRight.rotation=Quaternion.AngleAxis(31f*upright+21f*rightWindup-40f*rightStrike,transform.right)*bearFrontRight.rotation;
+                bearFrontRight.rotation=Quaternion.AngleAxis(-8f*upright+9f*rightWindup-32f*rightStrike,transform.forward)*bearFrontRight.rotation;
             }
-            if(bearFrontLeftLower)bearFrontLeftLower.rotation=Quaternion.AngleAxis(-18f*clinch,transform.right)*bearFrontLeftLower.rotation;
-            if(bearFrontRightLower)bearFrontRightLower.rotation=Quaternion.AngleAxis(-12f*clinch,transform.right)*bearFrontRightLower.rotation;
+            if(bearFrontLeftLower)bearFrontLeftLower.rotation=Quaternion.AngleAxis(-12f*upright+10f*leftWindup-25f*leftStrike,transform.right)*bearFrontLeftLower.rotation;
+            if(bearFrontRightLower)bearFrontRightLower.rotation=Quaternion.AngleAxis(-12f*upright+10f*rightWindup-25f*rightStrike,transform.right)*bearFrontRightLower.rotation;
+        }
+        // A struck bear visibly flinches, then returns to its current gait or
+        // attack. The Animator supplies the base pose each frame.
+        float hurt=Mathf.Clamp01(1f-(Time.time-hitAt)/.30f);
+        hurt=Mathf.Sin(hurt*Mathf.PI)*.9f;
+        if(hurt>0f)
+        {
+            float side=attackLeft?1f:-1f;
+            if(bearSpine)bearSpine.rotation=Quaternion.AngleAxis(7f*hurt,transform.right)*Quaternion.AngleAxis(side*5f*hurt,transform.forward)*bearSpine.rotation;
+            if(bearHead)bearHead.rotation=Quaternion.AngleAxis(-13f*hurt,transform.right)*bearHead.rotation;
         }
     }
     void ApplyGait(Transform upper,Transform lower,float step,float weight,float swingDegrees)

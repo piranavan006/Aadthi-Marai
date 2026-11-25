@@ -1,0 +1,132 @@
+using UnityEngine;
+
+// Hero action audio; footfalls follow the animated feet.
+[DefaultExecutionOrder(250)]
+[RequireComponent(typeof(AadthiHeroMovement), typeof(CharacterController))]
+public sealed class AadthiHeroActionAudio : MonoBehaviour
+{
+    AadthiHeroMovement hero;
+    CharacterController motor;
+    AadthiKatanaCombat combat;
+    JungleHealth health;
+    AudioSource source, footstepSource;
+    AudioClip step, swing, hurt;
+    AudioClip[] footsteps;
+    Transform leftFoot, rightFoot;
+    float previousDifference, nextStepTime, distance;
+    bool trackingFeet;
+    int lastFoot, lastClip = -1;
+    int lastSwings;
+    public int StepsPlayed { get; private set; }
+    public int SwingsPlayed { get; private set; }
+    public int HurtsPlayed { get; private set; }
+
+    void Awake()
+    {
+        hero=GetComponent<AadthiHeroMovement>(); motor=GetComponent<CharacterController>();
+        combat=GetComponent<AadthiKatanaCombat>(); health=GetComponent<JungleHealth>();
+        source=gameObject.AddComponent<AudioSource>();
+        // Player actions must stay audible even when the camera is distant.
+        source.playOnAwake=false; source.spatialBlend=0f; source.volume=1f;
+        footstepSource=gameObject.AddComponent<AudioSource>();
+        footstepSource.playOnAwake=false; footstepSource.spatialBlend=0f; footstepSource.volume=1f;
+        footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
+        step=MakeEffect("Footstep fallback",0); swing=MakeEffect("Katana swing",1); hurt=MakeEffect("Damage impact",2);
+        if (hero && hero.animator && hero.animator.isHuman)
+        {
+            leftFoot=hero.animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            rightFoot=hero.animator.GetBoneTransform(HumanBodyBones.RightFoot);
+        }
+        if (health) health.onDamaged.AddListener(PlayHurt);
+        if (combat) lastSwings=combat.Swings;
+    }
+    void Update()
+    {
+        if (!hero || hero.IsDead) return;
+        if (!combat) combat=GetComponent<AadthiKatanaCombat>();
+        if (combat && combat.Swings!=lastSwings)
+        {
+            lastSwings=combat.Swings;
+            source.pitch=Random.Range(.94f,1.06f); source.PlayOneShot(swing,.85f); SwingsPlayed++;
+        }
+    }
+    // LateUpdate sees the animated feet after the Animator has evaluated this frame.
+    void LateUpdate()
+    {
+        if (!hero || hero.IsDead || !motor || !motor.enabled || hero.IsZiplining ||
+            hero.IsSliding || hero.IsReactingToImpact || !(motor.isGrounded || hero.HasGroundSupport) ||
+            hero.GroundSpeed < .6f)
+        {
+            trackingFeet=false; lastFoot=0; distance=0f;
+            return;
+        }
+        float speed=hero.GroundSpeed;
+        if (!leftFoot || !rightFoot || !hero.animator)
+        {
+            // A non-humanoid rig still gets audible footsteps.
+            distance+=speed*Time.deltaTime;
+            if (distance >= (speed>3.5f ? 2f : 1.45f)) { distance=0f; PlayFootstep(speed); }
+            return;
+        }
+        Transform rig=hero.animator.transform;
+        float difference=rig.InverseTransformPoint(leftFoot.position).y - rig.InverseTransformPoint(rightFoot.position).y;
+        if (!trackingFeet) { previousDifference=difference; trackingFeet=true; return; }
+        const float contactThreshold=.025f;
+        int foot=0;
+        if (previousDifference > -contactThreshold && difference <= -contactThreshold) foot=-1;
+        else if (previousDifference < contactThreshold && difference >= contactThreshold) foot=1;
+        previousDifference=difference;
+        if (foot != 0 && foot != lastFoot && Time.time >= nextStepTime)
+        {
+            lastFoot=foot;
+            nextStepTime=Time.time+.18f;
+            PlayFootstep(speed);
+        }
+    }
+    void PlayFootstep(float speed)
+    {
+        AudioClip clip=step;
+        if (footsteps != null && footsteps.Length > 0)
+        {
+            int index=Random.Range(0,footsteps.Length);
+            if (footsteps.Length > 1 && index==lastClip) index=(index+1)%footsteps.Length;
+            lastClip=index; clip=footsteps[index];
+        }
+        footstepSource.pitch=Random.Range(.96f,1.04f);
+        footstepSource.PlayOneShot(clip,speed>3.5f ? 1f : .78f);
+        StepsPlayed++;
+    }
+    void PlayHurt()
+    {
+        if (!source || !hurt) return;
+        source.pitch=Random.Range(.92f,1.05f); source.PlayOneShot(hurt,.95f); HurtsPlayed++;
+    }
+    static AudioClip MakeEffect(string label,int type)
+    {
+        const int rate=22050;
+        float length=type==0 ? .22f : type==1 ? .32f : .34f;
+        float[] samples=new float[Mathf.CeilToInt(rate*length)];
+        var random=new System.Random(31+type);
+        float low=0, peak=.001f;
+        for (int i=0;i<samples.Length;i++)
+        {
+            float t=(float)i/rate, p=t/length;
+            float noise=(float)random.NextDouble()*2-1;
+            low+=(noise-low)*(type==1 ? .3f : .08f);
+            float env=type==1 ? Mathf.Sin(Mathf.PI*p)*Mathf.Sin(Mathf.PI*p) : Mathf.Exp(-p*(type==0 ? 6f : 5f));
+            float tone=Mathf.Sin(2*Mathf.PI*(type==0 ? 95f : 135f)*t);
+            samples[i]=(type==1 ? low*.7f : low*.7f+tone*.25f)*env;
+            peak=Mathf.Max(peak,Mathf.Abs(samples[i]));
+        }
+        float gain=.85f/peak;
+        for (int i=0;i<samples.Length;i++) samples[i]*=gain;
+        var clip=AudioClip.Create(label,samples.Length,1,rate,false);
+        clip.SetData(samples,0);
+        return clip;
+    }
+    void OnDestroy()
+    {
+        if (health) health.onDamaged.RemoveListener(PlayHurt);
+        if (step) Destroy(step); if (swing) Destroy(swing); if (hurt) Destroy(hurt);
+    }
+}

@@ -51,8 +51,11 @@ public sealed class AadthiFallingTrees : MonoBehaviour
         if (!trees[0] || !trees[1]) { Debug.LogWarning("Shadowfen falling trees: matching trees not found."); yield break; }
         foreach (var tree in trees) if (!tree.GetComponent<MeshFilter>() || !tree.GetComponent<MeshRenderer>())
         { Debug.LogWarning("Shadowfen falling trees: tree mesh missing."); yield break; }
+
         var pivots = new Transform[2];
-        var ends = new Quaternion[2];
+        var directions = new[] { Vector3.forward, Vector3.back };
+        var rotations = new Quaternion[2];
+        var bark = new Material[2];
         for (int i = 0; i < trees.Length; i++)
         {
             Transform tree = trees[i];
@@ -63,33 +66,127 @@ public sealed class AadthiFallingTrees : MonoBehaviour
             visual.AddComponent<MeshFilter>().sharedMesh = tree.GetComponent<MeshFilter>().sharedMesh;
             var original = tree.GetComponent<MeshRenderer>(); var renderer = visual.AddComponent<MeshRenderer>();
             renderer.sharedMaterials = original.sharedMaterials; renderer.shadowCastingMode = original.shadowCastingMode; renderer.receiveShadows = original.receiveShadows;
+            bark[i] = original.sharedMaterial;
             original.enabled = false;
             foreach (var col in tree.GetComponentsInChildren<Collider>(true)) col.enabled = false;
             pivots[i] = pivot;
-            ends[i] = Quaternion.FromToRotation(Vector3.up, i == 0 ? Vector3.forward : Vector3.back);
+            rotations[i] = Quaternion.FromToRotation(Vector3.up, directions[i]);
         }
-        var obstacle = new GameObject("Fallen trees - climbable path barrier");
+        var obstacle = new GameObject("Fallen trees - path barrier");
         obstacle.layer = trees[0].gameObject.layer; obstacle.transform.SetParent(transform, false);
         obstacle.transform.position = new Vector3(-133.4f, 1.8f, 42.5f);
-        obstacle.AddComponent<BoxCollider>().size = new Vector3(2.8f, 1.3f, 17.5f);
+        var barrier = obstacle.AddComponent<BoxCollider>();
+        barrier.size = new Vector3(2.8f, 1.3f, 17.5f);
+        barrier.enabled = false; // Do not stop the hero against an invisible wall during the fall.
         sound = new GameObject("Tree fall audio").AddComponent<AudioSource>(); sound.transform.SetParent(transform, false); sound.spatialBlend = 1f; sound.minDistance = 12f; sound.maxDistance = 65f;
         sound.transform.position = new Vector3(-133.4f, 2f, 42.5f);
         crack = MakeSound(false); impact = MakeSound(true);
-        sound.PlayOneShot(crack, .8f);
-        float time = 0f; bool firstImpact = false, secondImpact = false;
-        while (time < 3.25f)
+
+        const float stagger = .52f, preparation = .42f, fallDuration = 2.25f, settleDuration = .75f;
+        float total = stagger + preparation + fallDuration + settleDuration;
+        float time = 0f;
+        float[] previousAngles = { 0f, 0f };
+        bool[] started = { false, false }, landed = { false, false };
+        bool heroHit = false;
+        while (time < total)
         {
             time += Time.deltaTime;
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < pivots.Length; i++)
             {
-                float t = Mathf.Clamp01((time - i * .48f) / 2.7f);
-                pivots[i].rotation = Quaternion.Slerp(Quaternion.identity, ends[i], t * t * (3f - 2f * t));
+                float local = time - i * stagger;
+                if (local < 0f) continue;
+                if (!started[i])
+                {
+                    started[i] = true;
+                    sound.PlayOneShot(crack, .65f);
+                    EmitSplinters(pivots[i].position + Vector3.up * .35f, directions[i], bark[i], 8, i + 10);
+                }
+                float angle;
+                if (local < preparation)
+                {
+                    // Small creaks and increasing lean build tension before the trunk breaks.
+                    float anticipation = local / preparation;
+                    angle = Mathf.Max(0f, 2.4f * anticipation + Mathf.Sin(local * 32f) * .55f * anticipation);
+                }
+                else
+                {
+                    float progress = Mathf.Clamp01((local - preparation) / fallDuration);
+                    angle = Mathf.Lerp(2.4f, 90f, Mathf.Pow(progress, 1.65f));
+                    if (progress >= 1f)
+                    {
+                        float after = local - preparation - fallDuration;
+                        angle = 90f - Mathf.Max(0f, Mathf.Sin(after * 16f)) * 3.2f * Mathf.Exp(-after * 4f);
+                    }
+                }
+                pivots[i].rotation = Quaternion.SlerpUnclamped(Quaternion.identity, rotations[i], angle / 90f);
+                if (!heroHit && angle >= 25f) heroHit = TryHitHero(pivots[i].position, directions[i], previousAngles[i], angle);
+                previousAngles[i] = angle;
+                if (!landed[i] && local >= preparation + fallDuration)
+                {
+                    landed[i] = true;
+                    Vector3 where = i == 0 ? new Vector3(-133.1f, 1.5f, 41f) : new Vector3(-136f, 1.5f, 44f);
+                    DoImpact(where);
+                    EmitSplinters(where + Vector3.up * .2f, directions[i], bark[i], 7, i + 50);
+                }
             }
-            if (!firstImpact && time >= 2.7f) { firstImpact = true; DoImpact(new Vector3(-133.1f, 1.5f, 41f)); }
-            if (!secondImpact && time >= 3.18f) { secondImpact = true; DoImpact(new Vector3(-136f, 1.5f, 44f)); }
             yield return null;
         }
-        for (int i = 0; i < 2; i++) pivots[i].rotation = ends[i];
+        for (int i = 0; i < pivots.Length; i++) pivots[i].rotation = rotations[i];
+        // If the hero is inside the final barrier, allow them to leave before making it solid.
+        var controller = hero ? hero.GetComponent<CharacterController>() : null;
+        var barrierBounds = new Bounds(obstacle.transform.position, barrier.size);
+        while (controller && controller.enabled && barrierBounds.Intersects(controller.bounds)) yield return null;
+        barrier.enabled = true;
+    }
+
+    bool TryHitHero(Vector3 root, Vector3 fallDirection, float previousAngle, float angle)
+    {
+        if (!hero || hero.IsDead) return false;
+        var controller = hero.GetComponent<CharacterController>();
+        if (!controller || !controller.enabled) return false;
+        Vector3 center = controller.bounds.center;
+        const float trunkReach = 12.5f;
+        // Sample the swept arc between frames, so a low frame rate cannot skip the hit.
+        for (int step = 0; step <= 5; step++)
+        {
+            float radians = Mathf.Lerp(previousAngle, angle, step / 5f) * Mathf.Deg2Rad;
+            Vector3 axis = Vector3.up * Mathf.Cos(radians) + fallDirection * Mathf.Sin(radians);
+            Vector3 closest = root + axis * Mathf.Clamp(Vector3.Dot(center - root, axis), 0f, trunkReach);
+            float radius = .95f + controller.radius;
+            if ((center - closest).sqrMagnitude > radius * radius) continue;
+            Vector3 push = Vector3.ProjectOnPlane(center - closest, Vector3.up);
+            if (push.sqrMagnitude < .04f)
+            {
+                push = Vector3.Cross(fallDirection, Vector3.up);
+                if (Vector3.Dot(center - root, push) < 0f) push = -push;
+            }
+            // A direct hit from a massive trunk is severe. One event can hit the hero only once.
+            var health = hero.GetComponent<JungleHealth>();
+            if (health) health.DamageImpact(health.maximumHealth * .75f);
+            if (!hero.IsDead) hero.ApplyFallingTreeImpact(push);
+            return true;
+        }
+        return false;
+    }
+
+    static void EmitSplinters(Vector3 point, Vector3 direction, Material material, int count, int seed)
+    {
+        if (!material) return;
+        var random = new System.Random(seed);
+        for (int i = 0; i < count; i++)
+        {
+            var chip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            chip.name = "Tree splinter";
+            chip.transform.position = point + new Vector3((float)random.NextDouble() - .5f, .2f, (float)random.NextDouble() - .5f);
+            chip.transform.rotation = Quaternion.Euler((float)random.NextDouble() * 180f, (float)random.NextDouble() * 180f, (float)random.NextDouble() * 180f);
+            chip.transform.localScale = new Vector3(.05f + (float)random.NextDouble() * .06f, .18f + (float)random.NextDouble() * .18f, .05f + (float)random.NextDouble() * .06f);
+            var col = chip.GetComponent<Collider>(); if (col) { col.enabled = false; Destroy(col); }
+            chip.GetComponent<Renderer>().sharedMaterial = material;
+            var body = chip.AddComponent<Rigidbody>();
+            body.linearVelocity = direction * (1f + (float)random.NextDouble() * 2f) + Vector3.up * (1.8f + (float)random.NextDouble() * 2f) + Vector3.right * ((float)random.NextDouble() - .5f) * 2f;
+            body.angularVelocity = new Vector3((float)random.NextDouble() * 8f, (float)random.NextDouble() * 8f, (float)random.NextDouble() * 8f);
+            Destroy(chip, 1.5f);
+        }
     }
 
     void DoImpact(Vector3 position)

@@ -12,7 +12,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     AadthiKatanaCombat combat;
     BoxCollider barrier;
     Transform boards;
-    Material wood, metal, entranceDarkMaterial;
+    Material wood, metal, entranceDarkMaterial, glyphMaterial;
     Renderer entranceDarkness;
     AudioSource sounds; AudioClip impact;
     int hits, lastSwing = -1;
@@ -22,6 +22,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     Color ambient, equator, ground;
     float ambientIntensity;
     float darkness;
+    readonly Light[] chamberLights = new Light[2];
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Install()
@@ -51,18 +52,20 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         metal = MakeMaterial(new Color(.16f, .14f, .12f));
         // A wider and deeper chamber; keep the original doorway and clue
         // position so the existing route and interaction remain unchanged.
-        Stone("North wall", new Vector3(-106.5f, 3.8f, 510.35f), new Vector3(13.2f, 5.6f, .30f), stone);
-        Stone("South wall", new Vector3(-106.5f, 3.8f, 520.65f), new Vector3(13.2f, 5.6f, .30f), stone);
-        Stone("Far wall", new Vector3(-99.9f, 3.8f, DoorZ), new Vector3(.3f, 5.6f, 10.6f), stone);
-        Stone("Entrance left jamb", new Vector3(DoorX, 3.8f, 512.0f), new Vector3(.35f, 5.6f, 3.5f), stone);
-        Stone("Entrance right jamb", new Vector3(DoorX, 3.8f, 519.0f), new Vector3(.35f, 5.6f, 3.5f), stone);
+        Stone("North wall", new Vector3(-103.5f, 3.8f, 507.3f), new Vector3(19f, 5.6f, .4f), stone);
+        Stone("South wall", new Vector3(-103.5f, 3.8f, 523.7f), new Vector3(19f, 5.6f, .4f), stone);
+        Stone("Far wall", new Vector3(-94f, 3.8f, DoorZ), new Vector3(.4f, 5.6f, 16.8f), stone);
+        Stone("Entrance left jamb", new Vector3(DoorX, 3.8f, 510.3f), new Vector3(.4f, 5.6f, 6.2f), stone);
+        Stone("Entrance right jamb", new Vector3(DoorX, 3.8f, 520.7f), new Vector3(.4f, 5.6f, 6.2f), stone);
         Stone("Entrance lintel", new Vector3(DoorX, 5.65f, DoorZ), new Vector3(.35f, 1.9f, 3.5f), stone);
-        Stone("Chamber ceiling", new Vector3(-106.5f, 6.65f, DoorZ), new Vector3(13.2f, .25f, 10.6f), stone);
+        Stone("Chamber ceiling", new Vector3(-103.5f, 6.65f, DoorZ), new Vector3(19f, .25f, 16.8f), stone);
+        Stone("Chamber floor", new Vector3(-103.5f, .88f, DoorZ), new Vector3(18.8f, .24f, 16.2f), stone);
+        BuildMysteryObjects(stone);
         var assembly = new GameObject("Sealed wooden door"); assembly.transform.SetParent(transform, false);
         assembly.transform.position = new Vector3(DoorX, FloorY, DoorZ); boards = assembly.transform;
         for (int i=0; i<6; i++)
         {
-            var board = Cube("Door plank " + (i+1), boards, new Vector3(0, 1.75f, -1.45f+i*.58f), new Vector3(.22f, 3.5f, .56f), wood, false);
+            var board = Cube("Door plank " + (i+1), boards, new Vector3(0, 1.75f, -1.45f+i*.58f), new Vector3(.22f, 3.5f, .60f), wood, false);
             board.transform.localRotation = Quaternion.Euler(0,0,0);
         }
         Cube("Iron lower brace", boards, new Vector3(-.13f, .75f, 0), new Vector3(.09f, .18f, 3.5f), metal, false);
@@ -99,6 +102,43 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         var material = new Material(shader); material.color=color; return material;
     }
     void Stone(string name, Vector3 pos, Vector3 scale, Material mat) { Cube(name, transform, pos, scale, mat, true); }
+    void BuildMysteryObjects(Material stone)
+    {
+        // Objects line the walls and leave the doorway and tablet approach clear.
+        for (int i=0;i<4;i++)
+        {
+            float x=-108f+i*3.5f;
+            foreach (int side in new[]{-1,1})
+            {
+                float z=DoorZ+side*6.5f;
+                Stone("Carved relic pedestal",new Vector3(x,1.45f,z),new Vector3(1.1f,.9f,1.1f),stone);
+                var relic=GameObject.CreatePrimitive(i%2==0?PrimitiveType.Sphere:PrimitiveType.Capsule);
+                relic.name="Ancient sealed relic";relic.transform.SetParent(transform,false);relic.transform.localPosition=new Vector3(x,2.15f,z);
+                relic.transform.localScale=i%2==0?new Vector3(.7f,.7f,.7f):new Vector3(.5f,.55f,.5f);
+                relic.GetComponent<Renderer>().sharedMaterial=metal;Destroy(relic.GetComponent<Collider>());
+            }
+        }
+        Stone("Ancient altar",new Vector3(-96.2f,1.5f,DoorZ),new Vector3(1.3f,1f,2.8f),stone);
+        glyphMaterial=MakeMaterial(new Color(.48f,.19f,.025f));
+        if(glyphMaterial.HasProperty("_EmissionColor")) {glyphMaterial.EnableKeyword("_EMISSION");glyphMaterial.SetColor("_EmissionColor",new Color(.75f,.22f,.015f));}
+        for(int seal=0;seal<3;seal++)
+        {
+            float centreZ=DoorZ+(seal-1)*2.6f;
+            for(int i=0;i<12;i++) {
+                float angle=i*Mathf.PI/6f;
+                var ray=Cube("Ancient glowing seal",transform,new Vector3(-94.25f,3.35f+Mathf.Cos(angle)*.55f,centreZ+Mathf.Sin(angle)*.55f),new Vector3(.05f,.24f,.06f),glyphMaterial,false);
+                ray.transform.localRotation=Quaternion.Euler(-i*30f,0,0);
+            }
+            Cube("Ancient seal heart",transform,new Vector3(-94.25f,3.35f,centreZ),new Vector3(.05f,.22f,.22f),glyphMaterial,false);
+        }
+        foreach(int side in new[]{-1,1})
+        {
+            var lightObject=new GameObject("Dim ancient chamber glow");lightObject.transform.SetParent(transform,false);
+            lightObject.transform.localPosition=new Vector3(-98f,3.8f,DoorZ+side*5f);
+            var light=lightObject.AddComponent<Light>();light.type=LightType.Point;light.color=new Color(1f,.55f,.20f);light.intensity=1.1f;light.range=7f;light.shadows=LightShadows.None;
+            chamberLights[side<0?0:1]=light;light.enabled=false;
+        }
+    }
     static GameObject Cube(string name, Transform parent, Vector3 pos, Vector3 scale, Material mat, bool solid)
     {
         var o=GameObject.CreatePrimitive(PrimitiveType.Cube);o.name=name;o.transform.SetParent(parent,false);o.transform.localPosition=pos;o.transform.localScale=scale;
@@ -117,11 +157,14 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
             Vector3 delta=nearest-(hero.transform.position+Vector3.up*1f); delta.y=0;
             if(delta.magnitude<=combat.reach+.15f && Vector3.Dot(hero.transform.forward,delta.normalized)>.5f) Hit();
         }
-        bool inside=hero.transform.position.x>DoorX+.3f && hero.transform.position.x< -99.7f && Mathf.Abs(hero.transform.position.z-DoorZ)<5.25f;
+        bool inside=hero.transform.position.x>DoorX+.3f && hero.transform.position.x< -94f && Mathf.Abs(hero.transform.position.z-DoorZ)<8.1f;
         // Start the transition outside the broken doorway, before the player
         // can see into or enter the room.
-        bool approaching=IsBroken && hero.transform.position.x>DoorX-10f && hero.transform.position.x< -99.7f && Mathf.Abs(hero.transform.position.z-DoorZ)<7f;
-        bool darkArea=inside || approaching;
+        bool darkArea=inside;
+        foreach(var light in chamberLights)if(light)light.enabled=inside;
+        // Restore the exterior immediately: the room's lighting must not leak
+        // into the temple when the player backs out of the doorway.
+        if (!darkArea && environmentSaved) Restore();
         if (darkArea && !environmentSaved) SaveEnvironment();
         if (environmentSaved)
         {
@@ -133,7 +176,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
             RenderSettings.ambientGroundColor=Color.Lerp(ground,Color.black,darkness);
             if(!darkArea && darkness<=0) Restore();
         }
-        if (entranceDarkness) entranceDarkness.enabled = !IsBroken || darkness < .98f;
+        if (entranceDarkness) entranceDarkness.enabled = !IsBroken;
     }
     void SaveEnvironment()
     {
@@ -181,7 +224,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         if(d.magnitude<4f)GUI.Box(new Rect(Screen.width*.5f-210,Screen.height-118,420,35),"DRAW KATANA  •  STRIKE TO BREAK THE DOOR  ("+hits+"/"+HitsNeeded+")");
     }
     void OnDisable(){Restore();}
-    void OnDestroy(){Restore();if(impact)Destroy(impact);if(wood)Destroy(wood);if(metal)Destroy(metal);if(entranceDarkMaterial)Destroy(entranceDarkMaterial);}
+    void OnDestroy(){Restore();if(impact)Destroy(impact);if(wood)Destroy(wood);if(metal)Destroy(metal);if(glyphMaterial)Destroy(glyphMaterial);if(entranceDarkMaterial)Destroy(entranceDarkMaterial);}
 }
 
 

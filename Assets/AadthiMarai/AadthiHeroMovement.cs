@@ -13,14 +13,18 @@ public class AadthiHeroMovement : MonoBehaviour
     public void EnterDeathState()
     {
         if (IsDead) return;
-        IsDead = true; UiInputBlocked = true;
+        IsDead = true; UiInputBlocked = true; IsZiplining = false;
         StopAllCoroutines();
         jumpPending = jumpInFlight = katanaTransferPending = swordBusy = false;
+        impactKnockdownAnimation = impactUsedAuthoredFall = false; impactPoseUntil = impactControlUntil = 0f;
         katanaClipPlaying = katanaClipHolding = false;
-        slideTimer = 0f; planarVelocity = velocityChange = Vector3.zero;
+        slideTimer = 0f; planarVelocity = velocityChange = impactVelocity = Vector3.zero;
         if (animator) animator.SetFloat("Speed", 0f);
     }
     public bool RunToggled { get; private set; }
+    // Horizontal speed from the complete controller move, including stair
+    // support. CharacterController.velocity may be overwritten by step-down.
+    public float GroundSpeed { get; private set; }
     public void ToggleRun() { if (!UiInputBlocked) RunToggled = !RunToggled; }
     public Animator animator;
     public Transform view;
@@ -41,8 +45,8 @@ public class AadthiHeroMovement : MonoBehaviour
     private bool katanaTransferPending, katanaTransferToSheath;
     public bool IsKatanaDrawn => swordDrawn;
     public bool CombatAttackActive { get; set; }
-    public bool IsKatanaBusy => swordBusy || CombatAttackActive;
-    public void ToggleKatana() { if (!swordBusy && !CombatAttackActive && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
+    public bool IsKatanaBusy => swordBusy || CombatAttackActive || IsReactingToImpact || IsZiplining;
+    public void ToggleKatana() { if (!swordBusy && !CombatAttackActive && !IsZiplining && !IsReactingToImpact && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
     public float walkSpeed = 2.5f;
     public float runSpeed = 5.5f;
     [Min(0.1f)] public float jumpHeight = 1.1f;
@@ -62,6 +66,84 @@ public class AadthiHeroMovement : MonoBehaviour
     private const float GroundAnimationGrace = .10f;
     private Vector3 planarVelocity;
     private Vector3 velocityChange;
+    private Vector3 impactVelocity;
+    private float impactControlUntil, impactPoseUntil;
+    private bool impactKnockdownAnimation, impactUsedAuthoredFall;
+    public bool IsReactingToImpact => impactKnockdownAnimation || Time.time < impactPoseUntil;
+
+    // The CharacterController is kinematic: feed impulses through its own Move call.
+    public void ApplyFallingTreeImpact(Vector3 pushDirection)
+    {
+        if (IsDead || !motor || !motor.enabled) return;
+        pushDirection = Vector3.ProjectOnPlane(pushDirection, Vector3.up);
+        if (pushDirection.sqrMagnitude < .001f) pushDirection = -transform.forward;
+        impactVelocity = pushDirection.normalized * 7.2f;
+        impactControlUntil = Time.time + 2.15f;
+        impactPoseUntil = Time.time + 2.55f;
+        planarVelocity = velocityChange = Vector3.zero;
+        jumpPending = false; slideTimer = 0f;
+        verticalSpeed = Mathf.Max(verticalSpeed, 3.4f);
+        supportedGround = false; jumpInFlight = true;
+        if (animator)
+        {
+            int fallState = Animator.StringToHash("Base Layer.Death");
+            impactKnockdownAnimation = animator.HasState(0, fallState);
+            impactUsedAuthoredFall = impactKnockdownAnimation;
+            if (impactKnockdownAnimation)
+            {
+                animator.ResetTrigger("Jump");
+                animator.SetBool("Sliding", false);
+                animator.CrossFadeInFixedTime(fallState, .06f, 0, 0f);
+            }
+            else { animator.SetFloat("JumpMoving", 0f); animator.SetTrigger("Jump"); }
+        }
+    }
+    // Brief, grounded recoil for a successful bear strike. The existing
+    // health event supplies the hurt sound and screen feedback.
+    public void ApplyBearImpact(Vector3 pushDirection)
+    {
+        if (IsDead || IsZiplining || !motor || !motor.enabled) return;
+        Vector3 away = Vector3.ProjectOnPlane(pushDirection, Vector3.up);
+        if (away.sqrMagnitude < .001f) away = -transform.forward;
+        impactVelocity = away.normalized * 3.2f;
+        impactControlUntil = Time.time + .40f;
+        impactPoseUntil = Time.time + .65f;
+        impactKnockdownAnimation = false; impactUsedAuthoredFall = false;
+        planarVelocity = velocityChange = Vector3.zero;
+        jumpPending = false; slideTimer = 0f;
+    }
+    public bool IsZiplining { get; private set; }
+    private Vector3 ziplineGrip;
+
+    public bool BeginZipline()
+    {
+        if (IsDead || IsZiplining || UiInputBlocked || IsKatanaBusy || swordDrawn || !motor || !motor.enabled || !(motor.isGrounded || supportedGround)) return false;
+        IsZiplining = true;
+        jumpPending = jumpInFlight = false; slideTimer = 0f;
+        planarVelocity = velocityChange = impactVelocity = Vector3.zero; verticalSpeed = 0f;
+        motor.enabled = false;
+        if (animator) { animator.SetBool("Grounded", false); animator.SetFloat("Speed", 0f); }
+        return true;
+    }
+
+    public void MoveZipline(Vector3 feet, Vector3 grip, Vector3 direction)
+    {
+        if (!IsZiplining || IsDead) return;
+        transform.position = feet; ziplineGrip = grip;
+        Vector3 flat = Vector3.ProjectOnPlane(direction, Vector3.up);
+        if (flat.sqrMagnitude > .001f) transform.rotation = Quaternion.LookRotation(flat);
+    }
+
+    public void EndZipline(Vector3 landing)
+    {
+        if (!IsZiplining) return;
+        IsZiplining = false;
+        if (IsDead) return;
+        transform.position = landing;
+        motor.enabled = true; verticalSpeed = -2f; supportedGround = false; jumpInFlight = false;
+        var fall = GetComponent<AadthiFallDamage>(); if (fall) fall.ResetTracking();
+    }
+
     private float slideTimer;
     private Vector3 slideDirection;
     private float defaultHeight;
@@ -123,9 +205,45 @@ public class AadthiHeroMovement : MonoBehaviour
         return !float.IsPositiveInfinity(gap);
     }
 
+    // Prevent walking up steep rock faces while keeping sideways and downhill
+    // movement available. Only consider the mountain collision surface here:
+    // stairs, gate panels, jumping and other level geometry keep their rules.
+    private Vector3 LimitMountainWallMotion(Vector3 motion)
+    {
+        Vector3 horizontal = Vector3.ProjectOnPlane(motion, transform.up);
+        float distance = horizontal.magnitude;
+        if (distance < .00001f) return motion;
+        float radialScale = Mathf.Max(Mathf.Abs(transform.lossyScale.x), Mathf.Abs(transform.lossyScale.z));
+        float radius = motor.radius * radialScale;
+        float probeRadius = Mathf.Max(.025f, radius * .8f);
+        Vector3 bottom = transform.TransformPoint(motor.center) - transform.up * (motor.height * Mathf.Abs(transform.lossyScale.y) * .5f - radius);
+        Vector3 origin = bottom + transform.up * .12f;
+        int count = Physics.SphereCastNonAlloc(origin, probeRadius, horizontal / distance,
+            mountainWallHits, distance + radius - probeRadius + .10f, ~0, QueryTriggerInteraction.Ignore);
+        Vector3 result = horizontal;
+        float maxGroundNormal = Mathf.Cos((motor.slopeLimit + 2f) * Mathf.Deg2Rad);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = mountainWallHits[i];
+            if (!hit.collider || hit.collider.name != "Closed walking mountain collision") continue;
+            float up = Vector3.Dot(hit.normal, transform.up);
+            if (up <= .04f || up >= maxGroundNormal) continue;
+            Vector3 outward = Vector3.ProjectOnPlane(hit.normal, transform.up).normalized;
+            float uphill = Vector3.Dot(result, outward);
+            if (uphill < 0f) result -= outward * uphill;
+        }
+        return result + Vector3.Project(motion, transform.up);
+    }
+    private readonly RaycastHit[] mountainWallHits = new RaycastHit[24];
+
     void Update()
     {
-        if (IsDead) return;
+        if (IsDead || IsZiplining) return;
+        if (impactKnockdownAnimation && Time.time >= impactControlUntil && (supportedGround || motor.isGrounded))
+        {
+            impactKnockdownAnimation = false;
+            if (animator) animator.CrossFadeInFixedTime("Base Layer.Human Locomotion", .45f, 0);
+        }
         Vector2 input = Vector2.zero;
         bool running = false;
         bool slidePressed = false;
@@ -151,6 +269,7 @@ public class AadthiHeroMovement : MonoBehaviour
 #endif
         if (UiInputBlocked) { input = Vector2.zero; running = false; slidePressed = false; drawPressed = false; jumpPressed = false; planarVelocity = Vector3.zero; velocityChange = Vector3.zero; }
         if (CombatAttackActive) { input=Vector2.zero; slidePressed=drawPressed=jumpPressed=false; planarVelocity=velocityChange=Vector3.zero; }
+        if (IsReactingToImpact) { input=Vector2.zero; running=false; slidePressed=drawPressed=jumpPressed=false; }
         Vector3 forward = view ? Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized : Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         Vector3 direction = Vector3.ClampMagnitude(forward * input.y + right * input.x, 1);
@@ -214,7 +333,10 @@ public class AadthiHeroMovement : MonoBehaviour
         motor.height = Mathf.Lerp(defaultHeight, defaultHeight * .62f, crouch);
         motor.center = defaultCenter + Vector3.up * (motor.height - defaultHeight) * .5f;
         Vector3 positionBeforeMove = transform.position;
-        CollisionFlags collisions = motor.Move(planarVelocity * Time.deltaTime + Vector3.up * verticalDistance);
+        Vector3 travel = (planarVelocity + impactVelocity) * Time.deltaTime + Vector3.up * verticalDistance;
+        CollisionFlags collisions = motor.Move(LimitMountainWallMotion(travel));
+        impactVelocity = Vector3.MoveTowards(impactVelocity, Vector3.zero, (wasGrounded ? 9f : 4f) * Time.deltaTime);
+        if ((collisions & CollisionFlags.Sides) != 0) impactVelocity *= .45f;
         if ((collisions & CollisionFlags.Above) != 0 && verticalSpeed > 0f) verticalSpeed = 0f;
         bool grounded = (collisions & CollisionFlags.Below) != 0 && verticalSpeed <= 0f;
         // Stay in contact while descending short stairs. Never snap during
@@ -242,6 +364,7 @@ public class AadthiHeroMovement : MonoBehaviour
         float actualSpeed = Time.deltaTime > .00001f
             ? Vector3.ProjectOnPlane(transform.position - positionBeforeMove, transform.up).magnitude / Time.deltaTime : 0f;
         float speed = Mathf.Min(planarVelocity.magnitude, actualSpeed);
+        GroundSpeed = supportedGround ? speed : 0f;
         float blend = speed <= walkSpeed ? speed / walkSpeed : 1 + (speed - walkSpeed) / Mathf.Max(.01f, runSpeed - walkSpeed);
         if (animator) animator.SetFloat("Speed", Mathf.Clamp(blend, 0, 2), .055f, Time.deltaTime);
         if (animator) animator.SetBool("Sliding", sliding);
@@ -461,7 +584,10 @@ public class AadthiHeroMovement : MonoBehaviour
             }
             return;
         }
-        ApplyReferenceJumpPose();
+        if (IsZiplining) { ApplyZiplinePose(); return; }
+        if (!IsReactingToImpact) ApplyReferenceJumpPose();
+        else if (!impactUsedAuthoredFall) ApplyTreeImpactPose();
+        if (!IsReactingToImpact) ApplyRavineFallPose();
         if (reachMotion && (swordBusy || swordDrawn) && !CombatAttackActive)
         {
             if(katanaClipPlaying||katanaClipHolding){if(katanaClipPlaying){reachMotion.ConstrainClipContact();reachMotion.BlendDrawFinish();}reachMotion.FollowAnimatedHand();}
@@ -501,6 +627,74 @@ public class AadthiHeroMovement : MonoBehaviour
         if (chest) chest.rotation = Quaternion.AngleAxis(5f * moving * weight, transform.right) * chest.rotation;
         var arm = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
         if (arm) arm.rotation = Quaternion.AngleAxis(-12f * weight, transform.right) * arm.rotation;
+    }
+
+    // A step off the narrow temple path should look like a fall, not a walk
+    // cycle held in mid-air. Normal intentional jump poses are left alone.
+    void ApplyRavineFallPose()
+    {
+        if (!animator || !animator.isHuman || supportedGround || jumpPending || jumpInFlight || verticalSpeed > -2f) return;
+        var p = transform.position;
+        if (p.x < -355f || p.x > -90f || p.z < 397f || p.z > 610f || p.y > 3f) return;
+        float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, -7f, verticalSpeed));
+        float sway = Mathf.Sin(Time.time * 5f) * 3f * weight;
+        var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+        if (chest) chest.rotation = Quaternion.AngleAxis((-12f+sway)*weight, transform.right) * chest.rotation;
+        var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        if (left) left.rotation = Quaternion.AngleAxis(-42f*weight, transform.forward) * left.rotation;
+        if (right) right.rotation = Quaternion.AngleAxis(42f*weight, transform.forward) * right.rotation;
+        PoseJumpLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, 18f*weight, 30f*weight);
+        PoseJumpLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, 10f*weight, 20f*weight);
+    }
+
+    void ApplyZiplinePose()
+    {
+        if (!animator || !animator.isHuman) return;
+        var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+        if (chest) chest.rotation = Quaternion.AngleAxis(-7f + Mathf.Sin(Time.time * 2f) * 1.5f, transform.right) * chest.rotation;
+        AimZiplineArm(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, ziplineGrip - transform.right * .10f);
+        AimZiplineArm(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, ziplineGrip + transform.right * .10f);
+        float sway = Mathf.Sin(Time.time * 1.8f) * 2f;
+        PoseJumpLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, 38f + sway, 48f);
+        PoseJumpLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, 34f - sway, 44f);
+    }
+
+    void AimZiplineArm(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones handBone, Vector3 target)
+    {
+        var upper=animator.GetBoneTransform(upperBone); var lower=animator.GetBoneTransform(lowerBone); var hand=animator.GetBoneTransform(handBone);
+        if (!upper || !lower || !hand) return;
+        Vector3 shoulder=upper.position;
+        float upperLength=Vector3.Distance(shoulder,lower.position), lowerLength=Vector3.Distance(lower.position,hand.position);
+        Vector3 to=target-shoulder;
+        float distance=Mathf.Clamp(to.magnitude,.001f,Mathf.Max(.001f,upperLength+lowerLength-.005f));
+        Vector3 direction=to.normalized;
+        float along=(upperLength*upperLength-lowerLength*lowerLength+distance*distance)/(2f*distance);
+        float bend=Mathf.Sqrt(Mathf.Max(0f,upperLength*upperLength-along*along));
+        float side=upperBone==HumanBodyBones.LeftUpperArm ? -1f : 1f;
+        Vector3 hint=Vector3.ProjectOnPlane(-transform.forward*.5f+transform.right*side*.7f,direction).normalized;
+        if (hint.sqrMagnitude<.001f) hint=Vector3.ProjectOnPlane(transform.forward,direction).normalized;
+        Vector3 elbow=shoulder+direction*along+hint*bend;
+        Vector3 from=lower.position-shoulder;
+        if (from.sqrMagnitude>.0001f) upper.rotation=Quaternion.FromToRotation(from,elbow-shoulder)*upper.rotation;
+        from=hand.position-lower.position;
+        Vector3 handTarget=shoulder+direction*distance;
+        if (from.sqrMagnitude>.0001f) lower.rotation=Quaternion.FromToRotation(from,handTarget-lower.position)*lower.rotation;
+    }
+
+    void ApplyTreeImpactPose()
+    {
+        if (!animator || !animator.isHuman) return;
+        float remaining = Mathf.Clamp01((impactPoseUntil - Time.time) / 2.55f);
+        float weight = Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, remaining * 2.5f));
+        var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
+        if (chest) chest.rotation = Quaternion.AngleAxis(-20f * weight, transform.right) * chest.rotation;
+        var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+        var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        if (left) left.rotation = Quaternion.AngleAxis(-26f * weight, transform.forward) * left.rotation;
+        if (right) right.rotation = Quaternion.AngleAxis(26f * weight, transform.forward) * right.rotation;
+        PoseJumpLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, 15f * weight, 27f * weight);
+        PoseJumpLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, 10f * weight, 20f * weight);
     }
 
     void PoseJumpLeg(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones footBone, float lift, float bend)

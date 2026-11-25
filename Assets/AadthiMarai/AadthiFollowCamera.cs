@@ -32,6 +32,7 @@ public class AadthiFollowCamera : MonoBehaviour
     private Vector3 followVelocity;
     private float verticalVelocity,verticalGoal,currentDistance,distanceVelocity;
     private CharacterController targetController;
+    private AadthiHeroMovement targetMovement;
 
     private Vector3 FocusPoint => target.position + Vector3.up * (targetHeight * Mathf.Abs(target.lossyScale.y));
 
@@ -51,6 +52,7 @@ public class AadthiFollowCamera : MonoBehaviour
         smoothedFocus = FocusPoint;
         followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;
         currentDistance=distance;distanceVelocity=0;targetController=target.GetComponent<CharacterController>();
+        targetMovement=target.GetComponent<AadthiHeroMovement>();
         initialized = true;
     }
 
@@ -132,16 +134,27 @@ public class AadthiFollowCamera : MonoBehaviour
         {
             smoothedFocus=focus;followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=focus.y;
         }
-        // Track horizontal travel separately from tiny grounded height corrections.
-        var horizontalGoal=new Vector3(focus.x,smoothedFocus.y,focus.z);
-        smoothedFocus=Vector3.SmoothDamp(smoothedFocus,horizontalGoal,ref followVelocity,
-                                        1f/Mathf.Max(.1f,followSharpness),Mathf.Infinity,dt);
-        bool grounded=targetController&&targetController.isGrounded;
-        float change=focus.y-verticalGoal;
-        if(!grounded||Mathf.Abs(change)>groundedVerticalDeadZone)
-            verticalGoal=grounded?focus.y-Mathf.Sign(change)*groundedVerticalDeadZone:focus.y;
-        smoothedFocus.y=Mathf.SmoothDamp(smoothedFocus.y,verticalGoal,ref verticalVelocity,
-                                       grounded?verticalSmoothTime:.10f,Mathf.Infinity,dt);
+        if (targetMovement && targetMovement.IsZiplining)
+        {
+            // Keeping the camera focus on the moving rider prevents the
+            // obstruction cast starting inside the mountain at the summit.
+            smoothedFocus=focus;followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=focus.y;
+            // A small shoulder offset keeps the cable from covering the rider.
+            yaw=Mathf.LerpAngle(yaw,target.eulerAngles.y+10f,1f-Mathf.Exp(-8f*dt));
+        }
+        else
+        {
+            // Track horizontal travel separately from tiny grounded height corrections.
+            var horizontalGoal=new Vector3(focus.x,smoothedFocus.y,focus.z);
+            smoothedFocus=Vector3.SmoothDamp(smoothedFocus,horizontalGoal,ref followVelocity,
+                                            1f/Mathf.Max(.1f,followSharpness),Mathf.Infinity,dt);
+            bool grounded=targetController&&targetController.isGrounded;
+            float change=focus.y-verticalGoal;
+            if(!grounded||Mathf.Abs(change)>groundedVerticalDeadZone)
+                verticalGoal=grounded?focus.y-Mathf.Sign(change)*groundedVerticalDeadZone:focus.y;
+            smoothedFocus.y=Mathf.SmoothDamp(smoothedFocus.y,verticalGoal,ref verticalVelocity,
+                                           grounded?verticalSmoothTime:.10f,Mathf.Infinity,dt);
+        }
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         Vector3 backwards = -(rotation * Vector3.forward);
         float visibleDistance = distance;
