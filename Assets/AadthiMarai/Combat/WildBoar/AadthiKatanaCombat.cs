@@ -24,7 +24,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     public float Progress => IsAttacking ? Mathf.Clamp01((Time.time-started)/EffectiveSwingDuration) : 0;
     AadthiHeroMovement movement;
     AadthiKatanaGrip grip;
-    Transform hips, leftUpperArm, leftLowerArm;
+    Transform hips, chest, leftUpperArm, leftLowerArm;
     Transform leftUpperLeg, leftLowerLeg, leftFoot, rightUpperLeg, rightLowerLeg, rightFoot;
     CharacterController motor;
     Vector3 attackDirection;
@@ -33,7 +33,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     bool contact;
     readonly Collider[] overlaps = new Collider[24];
 
-    void Awake() { movement=GetComponent<AadthiHeroMovement>();motor=GetComponent<CharacterController>();if(movement.animator){layer=movement.animator.GetLayerIndex(CombatLayer);hips=movement.animator.GetBoneTransform(HumanBodyBones.Hips);leftUpperArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);leftLowerArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);leftUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);leftLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);leftFoot=movement.animator.GetBoneTransform(HumanBodyBones.LeftFoot);rightUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);rightLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);rightFoot=movement.animator.GetBoneTransform(HumanBodyBones.RightFoot);grip=movement.animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=movement.animator.gameObject.AddComponent<AadthiKatanaGrip>();grip.Bind(movement.animator);}}
+    void Awake() { movement=GetComponent<AadthiHeroMovement>();motor=GetComponent<CharacterController>();if(movement.animator){layer=movement.animator.GetLayerIndex(CombatLayer);hips=movement.animator.GetBoneTransform(HumanBodyBones.Hips);chest=movement.animator.GetBoneTransform(HumanBodyBones.Chest);leftUpperArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);leftLowerArm=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerArm);leftUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);leftLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);leftFoot=movement.animator.GetBoneTransform(HumanBodyBones.LeftFoot);rightUpperLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);rightLowerLeg=movement.animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);rightFoot=movement.animator.GetBoneTransform(HumanBodyBones.RightFoot);grip=movement.animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=movement.animator.gameObject.AddComponent<AadthiKatanaGrip>();grip.Bind(movement.animator);}}
     public bool TryAttack()
     {
         if (layer<0 || !enabled || !movement || movement.IsDead || movement.UiInputBlocked || !movement.IsKatanaDrawn
@@ -98,6 +98,17 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
             if (distance>reach || distance>=nearest || !ClearStrike(origin,enemy)) continue;
             nearest=distance;target=enemy;
         }
+        // A crowded overlap buffer must not hide the bear behind scenery colliders.
+        if(!target && count==overlaps.Length)
+        {
+            var enemy=FindAnyObjectByType<MountainBoarEncounter>();
+            if(enemy && !enemy.IsDefeated)
+            {
+                Vector3 delta=enemy.transform.position-transform.position;
+                Vector3 flat=Vector3.ProjectOnPlane(delta,Vector3.up);
+                if(Mathf.Abs(delta.y)<=1.8f && flat.magnitude<=reach && Vector3.Angle(transform.forward,flat)<=62f && ClearStrike(origin,enemy))target=enemy;
+            }
+        }
         if (target && target.TakeKatanaHit(damage)) Hits++;
     }
     bool ClearStrike(Vector3 origin,MountainBoarEncounter enemy)
@@ -129,6 +140,13 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
         {
             // A short weight shift gives the swing a visible step without the oversized lunge.
             float bend=Mathf.Sin(Mathf.PI*Progress)*AttackLayerWeight;
+            // Wind the upper body into each cut and ease back to the guard.
+            if(chest)
+            {
+                float side=rightSlash?1f:-1f;
+                float turn=side*(Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.10f,.48f,Progress))*2f-1f)*bend;
+                chest.rotation=Quaternion.AngleAxis(11f*turn,transform.up)*Quaternion.AngleAxis(4f*bend,transform.right)*chest.rotation;
+            }
             if (rightSlash)
             {
                 PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,-14f*bend,22f*bend,-6f*bend);

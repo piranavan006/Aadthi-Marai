@@ -8,6 +8,6 @@ public sealed class JungleHazard : MonoBehaviour
  readonly Dictionary<JungleHealth,float> nextHit=new Dictionary<JungleHealth,float>();
  void OnTriggerEnter(Collider other){Hit(other);}
  void OnTriggerStay(Collider other){Hit(other);}
- void Hit(Collider other){var health=other.GetComponentInParent<JungleHealth>();if(health==null)return;if(nextHit.TryGetValue(health,out var next)&&Time.time<next)return;nextHit[health]=Time.time+hitInterval;health.Damage(damage);}
+ void Hit(Collider other){if(GetComponent<JungleCrocodile>()!=null)return;var health=other.GetComponentInParent<JungleHealth>();if(health==null)return;if(nextHit.TryGetValue(health,out var next)&&Time.time<next)return;nextHit[health]=Time.time+hitInterval;health.Damage(damage);}
  void OnDisable(){nextHit.Clear();}
 }

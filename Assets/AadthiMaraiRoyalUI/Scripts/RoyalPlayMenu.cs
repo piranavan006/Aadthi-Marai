@@ -23,7 +23,11 @@ public sealed class RoyalPlayMenu : MonoBehaviour {
  public string ExtraCharacters(){var s="";foreach(var p in phrases.Values)foreach(var t in p)s+=t;return s;}
  public void Initialize(){
   if(initialized)return;initialized=true;
-  continueButton.onClick.AddListener(ContinueAdventure);newGameButton.onClick.AddListener(NewAdventure);backButton.onClick.AddListener(()=>{statusKey="";ui.Show("Home");});
+  // The play page now has only NEW GAME and BACK; preserve existing saves until NEW GAME is confirmed.
+  if(continueButton)continueButton.gameObject.SetActive(false);
+  if(newGameButton){var r=(RectTransform)newGameButton.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-45f);}
+  if(backButton){var r=(RectTransform)backButton.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-178f);}
+  newGameButton.onClick.AddListener(NewAdventure);backButton.onClick.AddListener(()=>{statusKey="";ui.Show("Home");});
   confirmNewButton.onClick.AddListener(StartNewAdventure);cancelNewButton.onClick.AddListener(Open);RefreshText();
  }
  bool CanEnter(){
@@ -54,7 +58,10 @@ public sealed class RoyalPlayMenu : MonoBehaviour {
  }
  public void HandleSceneLoaded(Scene scene){
   var request=RoyalAdventureSession.PendingLaunch;
-  if(request!=null&&request.Mode==RoyalAdventureLaunchMode.NewGame&&(request.Scene==scene.name||request.Scene==scene.path))RoyalAdventureSaveStore.Clear(request.PlayerId);
+  if(request!=null&&request.Mode==RoyalAdventureLaunchMode.NewGame&&(request.Scene==scene.name||request.Scene==scene.path)){
+   TempleGuardianMission.ResetAdventureProgress();
+   RoyalAdventureSaveStore.Clear(request.PlayerId);
+  }
  }
  public void HandleLoadFailed(){
   RoyalAdventureSession.PendingLaunch=null;statusKey="adventureUnavailable";ui.Show("PlayOptions");
@@ -67,7 +74,7 @@ public sealed class RoyalPlayMenu : MonoBehaviour {
    continueButton.interactable=hasSave;
    foreach(var t in continueButton.GetComponentsInChildren<TMP_Text>(true))if(t.name=="P_continueAdventure")t.color=hasSave?new Color(1,.91f,.65f):new Color(.66f,.62f,.52f);
   }
-  if(status)status.text=!string.IsNullOrEmpty(statusKey)?(statusKey=="adventureUnavailable"?ui.T(statusKey):Translate(statusKey)):hasSave?"":Translate("noAdventureSave");
+  if(status)status.text=!string.IsNullOrEmpty(statusKey)?(statusKey=="adventureUnavailable"?ui.T(statusKey):Translate(statusKey)):"";
  }
  void OnDestroy(){RoyalAdventureSession.PendingLaunch=null;}
 }

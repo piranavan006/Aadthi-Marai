@@ -85,6 +85,7 @@ public class RoyalUI : MonoBehaviour {
  public T Find<T>(string name) where T:Component { return GetComponentsInChildren<T>(true).FirstOrDefault(c=>c.name==name); }
  void Bind(string name,UnityEngine.Events.UnityAction action) { var b=Find<UnityEngine.UI.Button>(name); if(b) b.onClick.AddListener(action); }
  void Awake() {
+  if(!GetComponent<RoyalMenuFire>())gameObject.AddComponent<RoyalMenuFire>();
   playerId=PlayerPrefs.GetString("AM.Royal.PlayerId","");
   if(string.IsNullOrEmpty(playerId)) { playerId="AM-"+Guid.NewGuid().ToString("N").Substring(0,12).ToUpperInvariant(); PlayerPrefs.SetString("AM.Royal.PlayerId",playerId); }
   language=Mathf.Clamp(PlayerPrefs.GetInt("AM.Royal.Language",0),0,2);
@@ -109,7 +110,7 @@ public class RoyalUI : MonoBehaviour {
   music.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));
   effects.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Effects",.8f));
   master.onValueChanged.AddListener(v=>SaveAudio()); music.onValueChanged.AddListener(v=>SaveAudio()); effects.onValueChanged.AddListener(v=>SaveAudio());
-  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.Initialize();
+  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();Show("PlayOptions");}
  }
  public void SetLanguage(int value) {if(updating)return; language=Mathf.Clamp(value,0,2);PlayerPrefs.SetInt("AM.Royal.Language",language); PlayerPrefs.Save();RefreshText();}
  public void RefreshText() {

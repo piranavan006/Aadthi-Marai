@@ -2,6 +2,7 @@ Shader "Jungle/AnimatedCrocodile"
 {
     Properties
     {
+        [HideInInspector] _CrocBiteOpen("Bite open", Range(0,1)) = 0
         // Specular vs Metallic workflow
         _WorkflowMode("WorkflowMode", Float) = 1.0
 

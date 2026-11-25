@@ -35,7 +35,8 @@ public sealed class TempleGuardianMission : MonoBehaviour
     Material ancientBladeMaterial, originalBladeMaterial, trailMaterial;
     TrailRenderer bladeTrail;
     AadthiKatanaCombat playerCombat;
-    readonly float[] health = { 125f, 125f };
+    const float GuardianMaxHealth = 220f;
+    readonly float[] health = { GuardianMaxHealth, GuardianMaxHealth };
     readonly float[] nextAttack = { 0f, 0f };
     AadthiHeroMovement hero;
     JungleHealth heroHealth;
@@ -51,6 +52,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetSession() { progress = new TempleGuardianProgress(); deathDuringBattle = false; Instance = null; }
+    // Explicit fresh adventures reset story state; ordinary death reloads keep it.
+    public static void ResetAdventureProgress()
+    {
+        progress = new TempleGuardianProgress();
+        deathDuringBattle = false;
+    }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register() { SceneManager.sceneLoaded -= Install; SceneManager.sceneLoaded += Install; }
     static void Install(Scene scene, LoadSceneMode mode)
@@ -140,12 +147,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if (bladeGlow && bladeGlow.activeSelf != (specialEquipped && hero.IsKatanaDrawn)) bladeGlow.SetActive(specialEquipped && hero.IsKatanaDrawn);
         if (bladeTrail) bladeTrail.emitting = specialEquipped && hero.IsKatanaDrawn && playerCombat && playerCombat.IsAttacking;
         var pos = hero.transform.position;
-        if (progress.Current == TempleGuardianProgress.Objective.InvestigateEntrance && (approach.OpenFraction > .18f || Horizontal(pos, entrance.transform.position) < 15f))
+        if (progress.Current == TempleGuardianProgress.Objective.InvestigateEntrance && (approach.Opening || approach.OpenFraction > .18f || Horizontal(pos, entrance.transform.position) < 15f))
         { progress.DiscoverEntrance(); Notify("BEWARE: Only the ancient blade can defeat the stone guardians. Search outside the southern gate.", 10); }
         if (progress.Current == TempleGuardianProgress.Objective.DiscoverShrine && Horizontal(pos, ShrinePosition) < 9f)
         { progress.DiscoverShrine(); Notify("TRIAL OF THREE SPIRITS: Read the tablet. Rotate each stone with F.", 7); }
         bool nearTemple = Horizontal(pos, entrance.transform.position) < 15f;
-        if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.EnterTemple && nearTemple)
+        if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.EnterTemple && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
         {
             awakened = true; nextAction = Time.time + 2.5f; StartCoroutine(Awaken());
             Notify(progress.BladeClaimed ? "THE GUARDIANS AWAKEN! Use the ancient blade!" : "THE GUARDIANS AWAKEN! Find the ancient blade!", 7);
@@ -198,6 +205,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     System.Collections.IEnumerator Awaken()
     {
+        for (int i=0;i<2;i++) if (statues[i] && health[i]>0f) SetGuardianEyes(i,true);
         float elapsed = 0f;
         while (elapsed < 2f)
         {
@@ -216,17 +224,17 @@ public sealed class TempleGuardianMission : MonoBehaviour
             var t = statues[attacker].transform;
             float elapsed = Time.time - attackWindup;
             // Wind up visibly, slam toward the marked position, then recover.
-            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.55f,elapsed));
-            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.55f,.82f,elapsed));
-            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.92f,1.55f,elapsed));
+            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.40f,elapsed));
+            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.40f,.65f,elapsed));
+            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.76f,1.25f,elapsed));
             float bodyAngle=Mathf.Lerp(-9f*wind,17f,slam)*(1f-recover);
             // A deliberate wind-up and heavy follow-through, with the feet staying planted.
             t.rotation = guardianFacing[attacker] * originalRotations[attacker] * Quaternion.Euler(bodyAngle,0,0);
             if (macePivots[attacker])
                 macePivots[attacker].localRotation=maceRest[attacker]*Quaternion.Euler(Mathf.Lerp(-52f*wind,88f,slam)*(1f-recover),0,0);
-            if (elapsed >= .82f && nextAttack[attacker] == 0f)
+            if (elapsed >= .65f && nextAttack[attacker] == 0f)
             {
-                nextAttack[attacker] = Time.time + 3.5f;
+                nextAttack[attacker] = Time.time + 2.5f;
                 GuardianStoneAudio.Play(t, GuardianStoneAudio.Cue.Impact);
                 if (slamWarning) slamWarning.SetActive(false);
                 // The marked point is locked at wind-up: dodging it or changing height avoids the hit.
@@ -237,12 +245,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
                     GuardianDistance(attacker, heroPos) < 3.8f)
                     heroHealth.Damage(25f);
             }
-            if (elapsed > 1.6f)
+            if (elapsed > 1.3f)
             {
                 t.rotation=guardianFacing[attacker]*originalRotations[attacker];
                 if(macePivots[attacker]) macePivots[attacker].localRotation=maceRest[attacker];
-                SetGuardianEyes(attacker, false);
-                attacker=-1; nextAction=Time.time+1.1f;
+                attacker=-1; nextAction=Time.time+.7f;
             }
             return;
         }
@@ -360,7 +367,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     {
         if (!guardianColliders[i]) return;
         Vector3 heroPosition=hero.transform.position;
-        if(Horizontal(heroPosition, entrance.transform.position)>19f) return;
+        if(Horizontal(heroPosition, entrance.transform.position)>30f) return;
         var body=statues[i].transform;
         Vector3 direction=Vector3.ProjectOnPlane(heroPosition-body.position,Vector3.up);
         if(direction.sqrMagnitude<.001f) return;
@@ -372,9 +379,9 @@ public sealed class TempleGuardianMission : MonoBehaviour
         guardianColliders[i].transform.rotation=guardianFacing[i];
         guardianColliders[i].transform.position=body.position+guardianFacing[i]*(colliderOrigins[i]-originalPositions[i]);
         if(GuardianDistance(i,heroPosition)<2.35f) return;
-        Vector3 candidate=body.position+direction.normalized*(1.45f*Time.deltaTime);
+        Vector3 candidate=body.position+direction.normalized*(2.05f*Time.deltaTime);
         candidate.x=Mathf.Clamp(candidate.x,-267f,-253f);
-        candidate.z=Mathf.Clamp(candidate.z,263f,279f);
+        candidate.z=Mathf.Clamp(candidate.z,253f,279f);
         var bounds=statues[i].bounds;
         if(!GroundHeight(new Vector3(candidate.x,bounds.min.y,candidate.z),out var ground)) return;
         candidate.y=originalPositions[i].y+ground-baseGroundHeight[i];
@@ -522,7 +529,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     void OnGUI()
     {
-        if(!ready)return;
+        if(!ready || AadthiGameSettings.MenuVisible)return;
         if(Time.time<noticeUntil) GUI.Box(new Rect(Screen.width*.5f-280,35,560,55),notice);
         string objective;
         switch(progress.Current)
@@ -543,6 +550,6 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if(progress.Current==TempleGuardianProgress.Objective.ClaimBlade && relic && Horizontal(hero.transform.position,relic.transform.position)<3f)
             GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"F: Claim ancient blade");
         if(progress.Current==TempleGuardianProgress.Objective.DefeatGuardians)
-            GUI.Box(new Rect(Screen.width*.5f-190,100,380,38),"GUARDIANS     "+health[0]+" / 125     |     "+health[1]+" / 125");
+            GUI.Box(new Rect(Screen.width*.5f-190,100,380,38),"GUARDIANS     "+health[0]+" / "+GuardianMaxHealth+"     |     "+health[1]+" / "+GuardianMaxHealth);
     }
 }

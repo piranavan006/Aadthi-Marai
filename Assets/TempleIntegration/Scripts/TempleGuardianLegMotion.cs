@@ -9,10 +9,9 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
     SkinnedMeshRenderer skinned;
     Mesh runtimeMesh;
     Transform leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot;
-    readonly System.Collections.Generic.List<Transform> ankleDetails = new System.Collections.Generic.List<Transform>();
     Vector3 previousPosition;
     float stride = .35f, movementBlend, ankleHeight;
-    const float hipHeight = 3.35f, kneeHeight = 1.65f, cycleDistance = 1.9f;
+    const float hipHeight = 3.35f, kneeHeight = 1.65f, cycleDistance = 1.7f;
 
     void Awake()
     {
@@ -49,7 +48,6 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
             if (detail.transform.parent != transform || !detail.name.StartsWith("Carved ankle ring")) continue;
             var detailTransform = detail.transform;
             float x = transform.InverseTransformPoint(detailTransform.position).x;
-            ankleDetails.Add(detailTransform);
             detailTransform.SetParent(x < centreX ? leftShin : rightShin, true);
         }
         var bones = new[] { root, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot };
@@ -63,13 +61,18 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         for (int i = 0; i < vertices.Length; i++)
         {
             var p = vertices[i];
-            // The source's feet are spherical. Give them a narrower heel,
-            // flatter sole and forward toe while retaining the stone material.
-            float shape = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.18f, .55f, p.z));
+            // The imported feet are almost spheres. Shape the lower part into
+            // a flatter foot with a short, narrow heel and a longer forefoot.
+            // Z is up and local +Y points toward the front of the guardian.
+            float shape = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.18f, .72f, p.z));
             float footCentre = p.x < centreX ? 0f : 1.56f;
-            p.x = Mathf.Lerp(p.x, footCentre + (p.x - footCentre) * .88f, shape);
-            if (p.y < -.1f) p.y = Mathf.Lerp(p.y, -.1f + (p.y + .1f) * .85f, shape);
-            p.z = Mathf.Lerp(p.z, original.bounds.min.z + (p.z - original.bounds.min.z) * .85f, shape);
+            float toe = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-.35f, .45f, p.y));
+            float width = Mathf.Lerp(.64f, .82f, toe);
+            p.x = Mathf.Lerp(p.x, footCentre + (p.x - footCentre) * width, shape);
+            float footY = p.y < 0f ? p.y * .53f : p.y * 1.12f;
+            p.y = Mathf.Lerp(p.y, footY, shape);
+            float sole = original.bounds.min.z;
+            p.z = Mathf.Lerp(p.z, sole + (p.z - sole) * .55f, shape);
             vertices[i] = p;
             float leg = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3.05f, 3.9f, p.z));
             float shin = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.35f, 1.95f, p.z));
@@ -145,7 +148,7 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         {
             float swing = (phase - stance) / (1f - stance);
             along = Mathf.Lerp(-.5f, .5f, Mathf.SmoothStep(0f, 1f, swing));
-            lift = Mathf.Sin(swing * Mathf.PI) * .32f;
+            lift = Mathf.Sin(swing * Mathf.PI) * .40f;
         }
         float localForwardScale = transform.TransformVector(Vector3.up).magnitude;
         float localVerticalScale = transform.TransformVector(Vector3.forward).magnitude;
@@ -166,8 +169,9 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
 
     void OnDestroy()
     {
-        foreach (var detail in ankleDetails)
-            if (detail) detail.SetParent(transform, true);
+        // The ankle details belong to the runtime rig. During a scene reload
+        // the guardian itself is being destroyed, so reparenting them to it
+        // is invalid; destroying the holder disposes of them with the rig.
         if (source) source.enabled = true;
         if (skinned) Destroy(skinned.gameObject);
         if (runtimeMesh) Destroy(runtimeMesh);

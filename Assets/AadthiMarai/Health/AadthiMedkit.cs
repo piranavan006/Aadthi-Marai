@@ -62,15 +62,16 @@ public sealed class AadthiMedkit : MonoBehaviour
     void OnGUI()
     {
         if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
-        float width = Mathf.Min(320f, Screen.width - 20f);
+        const float rightInset = 88f;
+        float width = Mathf.Min(320f, Screen.width - rightInset - 10f);
         if (width <= 0f) return;
         var old = GUI.color;
         GUI.color = new Color(0f, 0f, 0f, .7f);
-        GUI.Box(new Rect(Screen.width - width - 10f, 18f, width, 55f), GUIContent.none);
+        GUI.Box(new Rect(Screen.width - width - rightInset, 18f, width, 55f), GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
         string text = Time.unscaledTime < messageUntil ? message : "MEDKIT  " + Count + "    •    Q  HEAL";
-        GUI.Label(new Rect(Screen.width - width - 5f, 20f, width - 10f, 50f), text, style);
+        GUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, style);
         GUI.color = old;
     }
 }

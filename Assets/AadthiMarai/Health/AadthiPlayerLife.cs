@@ -11,8 +11,8 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     public AadthiFollowCamera follow;
     public AadthiMapController map;
     public AadthiHealthHud hud;
-    [Min(0f)] public float deathAnimationSeconds = 2f;
-    [Min(.1f)] public float fadeSeconds = .7f;
+    [Min(0f)] public float deathAnimationSeconds = 1.15f;
+    [Min(.1f)] public float fadeSeconds = .35f;
     public bool IsDead { get; private set; }
     public bool Restarting { get; private set; }
     public string StartingScenePath { get; private set; }
@@ -21,6 +21,9 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     void Awake()
     {
         health = GetComponent<JungleHealth>();
+        // Existing scenes may still contain the older, longer serialized waits.
+        deathAnimationSeconds = Mathf.Clamp(deathAnimationSeconds, 0f, 1.15f);
+        fadeSeconds = Mathf.Clamp(fadeSeconds, .1f, .35f);
         StartingScenePath = gameObject.scene.path;
         StartingPosition = startingPoint ? startingPoint.position : transform.position;
         var controller = GetComponent<CharacterController>();
@@ -54,6 +57,15 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     }
     IEnumerator DeathAndRestart()
     {
+        int index = SceneUtility.GetBuildIndexByScenePath(StartingScenePath);
+        AsyncOperation load = null;
+        if (index >= 0)
+        {
+            // Load behind the death animation, but keep the current scene alive
+            // until the fade is complete so no frame of the new scene flashes.
+            load = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
+            if (load != null) load.allowSceneActivation = false;
+        }
         yield return new WaitForSecondsRealtime(deathAnimationSeconds);
         float began = Time.unscaledTime;
         while (Time.unscaledTime-began < fadeSeconds)
@@ -62,11 +74,10 @@ public sealed class AadthiPlayerLife : MonoBehaviour
             yield return null;
         }
         if (hud) hud.SetDeathFade(1f, true);
-        yield return new WaitForSecondsRealtime(.35f);
         Restarting = true;
         Time.timeScale = 1f;
-        int index = SceneUtility.GetBuildIndexByScenePath(StartingScenePath);
-        if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
+        if (load != null) load.allowSceneActivation = true;
+        else if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
 #if UNITY_EDITOR
         else UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(StartingScenePath, new LoadSceneParameters(LoadSceneMode.Single));
 #else

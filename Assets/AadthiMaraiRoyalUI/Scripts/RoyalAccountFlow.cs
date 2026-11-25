@@ -80,7 +80,7 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
  public void ResumeSavedAccount(){
   CancelPending();IsOnboarded=false;CurrentProvider=null;CurrentIdentity=null;scope="";
   string provider=PlayerPrefs.GetString("AM.Account.ActiveProvider","");
-  if(provider=="Guest"){string identity=PlayerPrefs.GetString("AM.Account.GuestId","");if(!string.IsNullOrEmpty(identity)){AcceptIdentity("Guest",identity);return;}}
+  if(provider=="Guest"){string identity=PlayerPrefs.GetString("AM.Account.GuestId","");if(!string.IsNullOrEmpty(identity)){AcceptIdentity("Guest",identity,true);return;}}
   ui.Show("Account");
   if((provider=="Google"||provider=="Facebook")&&social&&social.IsAvailable(provider))ChooseSocial(provider,true);
  }
@@ -99,12 +99,12 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
    if(!this||token.IsCancellationRequested)return;
    if(string.IsNullOrEmpty(id)){accountError=restore?"":"authCanceled";return;}
    if(!social.IsAuthorized||social.CurrentProvider!=provider||social.CurrentUserId!=id)throw new InvalidOperationException("UnverifiedIdentity");
-   AcceptIdentity(provider,id);
+   AcceptIdentity(provider,id,restore);
   }catch(OperationCanceledException){if(this)accountError="authCanceled";}
   catch(Exception){if(this)accountError="authFailed";}
   finally{if(this){Busy=false;RefreshVisibleText();}}
  }
- void AcceptIdentity(string provider,string identity){
+ void AcceptIdentity(string provider,string identity,bool restoring=false){
   CurrentProvider=provider;CurrentIdentity=identity;scope=ProfileKey(provider,identity);
   PlayerPrefs.SetString("AM.Account.ActiveProvider",provider);
   string id=PlayerPrefs.GetString(scope+".PlayerId","");
@@ -116,7 +116,7 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   string dob=PlayerPrefs.GetString(scope+".BirthDate","");SetDateFromStorage(dob);
   DateTime date;int years;bool dateValid=TryDate(out date,out years);
   IsOnboarded=PlayerPrefs.GetInt(scope+".Complete",0)==1&&IsValidName(stored)&&dateValid;
-  if(IsOnboarded){SyncProfile(stored,date,years);ui.Show("Home");}
+  if(IsOnboarded){SyncProfile(stored,date,years);ui.Show(restoring?"PlayOptions":"Home");}
   else ui.Show(PlayerPrefs.GetInt(scope+".NameComplete",0)==1&&IsValidName(stored)?"AgeSetup":"Profile");
   PlayerPrefs.Save();RefreshVisibleText();
  }
@@ -183,7 +183,37 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   ui.LoadAdventureDirectly();
  }
  public void ReportAdventureUnavailable(){var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.HandleLoadFailed();return;}homeError="adventureUnavailable";ui.Show("Home");RefreshVisibleText();}
- public void SetLoading(bool active){if(loadingPage)loadingPage.SetActive(active);}
+ readonly List<GameObject> hiddenDuringLoading = new List<GameObject>();
+ bool showingAdventureLoading;
+ void HideDuringLoading(GameObject target){
+  if(!target || !target.activeSelf || target==loadingPage || loadingPage.transform.IsChildOf(target.transform))return;
+  hiddenDuringLoading.Add(target);target.SetActive(false);
+ }
+ public void SetLoading(bool active){
+  if(!loadingPage)return;
+  if(active){
+   if(!showingAdventureLoading){
+    showingAdventureLoading=true;hiddenDuringLoading.Clear();
+    var menu=GetComponent<RoyalPlayMenu>();
+    if(menu){HideDuringLoading(menu.page);HideDuringLoading(menu.newGameConfirmation);}
+    if(ui){
+     HideDuringLoading(ui.home);HideDuringLoading(ui.profile);HideDuringLoading(ui.characters);
+     HideDuringLoading(ui.guide);HideDuringLoading(ui.settings);HideDuringLoading(ui.demo);HideDuringLoading(ui.hud);
+     var exit=ui.Find<RectTransform>("Exit");if(exit)HideDuringLoading(exit.gameObject);
+    }
+    HideDuringLoading(accountPage);HideDuringLoading(agePage);
+    var style=GetComponent<ReferenceUIStyle>();
+    if(style){if(style.logo)HideDuringLoading(style.logo.gameObject);if(style.subtitle)HideDuringLoading(style.subtitle.gameObject);if(style.progress)HideDuringLoading(style.progress.gameObject);}
+   }
+   var loadingLogo=loadingPage.transform.Find("LoadingLogo");if(loadingLogo)loadingLogo.gameObject.SetActive(false);
+   var label=loadingPage.transform.Find("A_loading") as RectTransform;if(label)label.anchoredPosition=Vector2.zero;
+   loadingPage.transform.SetAsLastSibling();loadingPage.SetActive(true);
+  }else{
+   loadingPage.SetActive(false);
+   foreach(var target in hiddenDuringLoading)if(target)target.SetActive(true);
+   hiddenDuringLoading.Clear();showingAdventureLoading=false;
+  }
+ }
  public void RefreshVisibleText(){
   if(!ui)return;
   if(lastLocale!=ui.language){lastLocale=ui.language;RefreshDateOptions();}
@@ -215,7 +245,8 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
    string[] keys={"stepAccount","stepName","stepAge"};
    for(int i=0;i<3;i++){var t=style.progress.Find("Step"+i).GetComponent<TMP_Text>();t.text=(i+1)+"  "+Translate(keys[i]);t.color=i<=step?new Color(1,.78f,.36f):new Color(.65f,.62f,.52f);}
   }
-  var frame=ui.Find<RectTransform>("ReferenceGoldFrame");if(frame)frame.gameObject.SetActive(ui.currentScreen!="Preview");
+  // The fixed-size frame leaves visible vertical lines on wide screens; use the full-screen artwork without it.
+  var frame=ui.Find<RectTransform>("ReferenceGoldFrame");if(frame)frame.gameObject.SetActive(false);
  }
  void OnDestroy(){CancelPending();}
 }
