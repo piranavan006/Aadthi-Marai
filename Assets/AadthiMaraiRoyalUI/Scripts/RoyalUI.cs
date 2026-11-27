@@ -110,7 +110,7 @@ public class RoyalUI : MonoBehaviour {
   music.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));
   effects.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Effects",.8f));
   master.onValueChanged.AddListener(v=>SaveAudio()); music.onValueChanged.AddListener(v=>SaveAudio()); effects.onValueChanged.AddListener(v=>SaveAudio());
-  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();Show("PlayOptions");}
+  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();if(!setup||setup.IsOnboarded)Show("PlayOptions");}
  }
  public void SetLanguage(int value) {if(updating)return; language=Mathf.Clamp(value,0,2);PlayerPrefs.SetInt("AM.Royal.Language",language); PlayerPrefs.Save();RefreshText();}
  public void RefreshText() {
@@ -141,13 +141,13 @@ public class RoyalUI : MonoBehaviour {
   var setup=GetComponent<RoyalAccountFlow>();if(setup&&setup.Initialized)screen=setup.GuardScreen(screen);
   currentScreen=screen;var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.page.SetActive(screen=="PlayOptions");playMenu.newGameConfirmation.SetActive(screen=="NewGameConfirm");}
   foreach(var p in new[]{home,profile,characters,guide,settings,demo})if(p)p.SetActive(p.name==screen);
-  if(setup){if(setup.accountPage)setup.accountPage.SetActive(screen=="Account");if(setup.agePage)setup.agePage.SetActive(screen=="AgeSetup");}
+  if(setup){if(setup.accountPage)setup.accountPage.SetActive(screen=="Account");if(setup.agePage)setup.agePage.SetActive(screen=="AgeSetup");if(setup.guestIdPage)setup.guestIdPage.SetActive(screen=="GuestId");}
   var ex=Find<RectTransform>("Exit");if(ex)ex.gameObject.SetActive(screen=="Exit");
   hud.SetActive(screen=="Preview");
   var seal=Find<RectTransform>("QuietRoyalSeal");if(seal)seal.gameObject.SetActive(screen!="Preview");
   var decor=Find<RectTransform>("Manuscript");if(decor)decor.gameObject.SetActive(screen!="Preview"&&screen!="Home"&&screen!="PlayOptions"&&screen!="NewGameConfirm");
   RefreshText();
-  var active=new[]{home,profile,characters,guide,settings,demo,setup?setup.accountPage:null,setup?setup.agePage:null,playMenu?playMenu.page:null,playMenu?playMenu.newGameConfirmation:null}.FirstOrDefault(p=>p&&p.activeSelf);
+  var active=new[]{home,profile,characters,guide,settings,demo,setup?setup.accountPage:null,setup?setup.guestIdPage:null,setup?setup.agePage:null,playMenu?playMenu.page:null,playMenu?playMenu.newGameConfirmation:null}.FirstOrDefault(p=>p&&p.activeSelf);
   if(active&&Application.isPlaying){var fade=active.GetComponent<RoyalReveal>();if(fade)fade.Begin();}
   if(EventSystem.current)EventSystem.current.SetSelectedGameObject(null);
  }

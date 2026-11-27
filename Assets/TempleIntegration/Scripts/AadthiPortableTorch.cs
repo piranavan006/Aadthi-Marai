@@ -9,14 +9,18 @@ using UnityEngine.InputSystem;
 public sealed class AadthiPortableTorch : MonoBehaviour
 {
     static AadthiPortableTorch instance;
+    public static bool IsCarried => instance && instance.claimed && !instance.placed && instance.hero && !instance.hero.IsDead;
+    public static bool IsLightingChamber => instance && instance.claimed && instance.hero && !instance.hero.IsDead;
     AadthiHeroMovement hero;
     AadthiMapController map;
     Transform torch, hand, flameOuter, flameInner;
     Light flameLight;
     readonly List<Material> generatedMaterials = new List<Material>();
-    bool claimed;
+    bool claimed, placed;
     float messageUntil;
-    Vector3 pickupPosition;
+    Vector3 pickupPosition, placementStart, placementTarget;
+    Quaternion placementStartRotation;
+    float placementTime;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     static void ResetInstance() { instance = null; }
@@ -76,7 +80,8 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         flameLight = lightObject.AddComponent<Light>();
         flameLight.type = LightType.Point;
         flameLight.color = new Color(1f, .48f, .16f);
-        flameLight.range = 10f;
+        // The torch resting outside cannot illuminate the chamber before pickup.
+        flameLight.range = 3.2f;
         flameLight.intensity = 3.4f;
         flameLight.shadows = LightShadows.Soft;
     }
@@ -121,8 +126,20 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         if (claimed || !hero || hero.IsDead || hero.UiInputBlocked || (map && map.IsOpen)) return false;
         if (Vector3.Distance(hero.transform.position, pickupPosition) > 2.3f) return false;
         claimed = true;
+        if (flameLight) flameLight.range = 13f;
         if (hero.animator && hero.animator.isHuman) hand = hero.animator.GetBoneTransform(HumanBodyBones.LeftHand);
         messageUntil = Time.time + 3f;
+        return true;
+    }
+
+    public bool PlaceInSconce(Vector3 shaftBase)
+    {
+        if (!IsCarried || !torch || placed) return false;
+        placed = true;
+        placementStart = torch.position; placementStartRotation = torch.rotation;
+        placementTarget = shaftBase; placementTime = Time.time;
+        torch.SetParent(transform, true);
+        if (flameLight) { flameLight.range = 5.5f; flameLight.shadows = LightShadows.None; }
         return true;
     }
 
@@ -136,7 +153,7 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         if (!claimed && Input.GetKeyDown(KeyCode.K)) TryClaim();
 #endif
         float flicker = Mathf.PerlinNoise(Time.time * 6.7f, 0f);
-        if (flameLight) flameLight.intensity = 2.8f + flicker * 1.1f;
+        if (flameLight) flameLight.intensity = placed ? 1.8f + flicker * .35f : claimed ? 5.5f + flicker * 1.5f : 2.8f + flicker * 1.1f;
         if (flameOuter) flameOuter.localScale = new Vector3(.19f + flicker * .04f, .34f + flicker * .11f, .19f + flicker * .04f);
         if (flameInner) flameInner.localPosition = new Vector3(Mathf.Sin(Time.time * 8f) * .012f, .70f, 0);
     }
@@ -144,6 +161,12 @@ public sealed class AadthiPortableTorch : MonoBehaviour
     void LateUpdate()
     {
         if (!claimed || !hero || !torch) return;
+        if (placed)
+        {
+            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Time.time-placementTime)/.5f));
+            torch.SetPositionAndRotation(Vector3.Lerp(placementStart, placementTarget, t), Quaternion.Slerp(placementStartRotation, Quaternion.identity, t));
+            return;
+        }
         // The shaft passes through the palm, while the flame leans out and
         // forward so it does not intersect the shoulder, hat or backpack.
         Vector3 forward = Vector3.ProjectOnPlane(hero.transform.forward, Vector3.up).normalized;

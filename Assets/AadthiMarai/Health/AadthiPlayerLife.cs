@@ -21,15 +21,27 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     void Awake()
     {
         health = GetComponent<JungleHealth>();
-        // Existing scenes may still contain the older, longer serialized waits.
-        deathAnimationSeconds = Mathf.Clamp(deathAnimationSeconds, 0f, 1.15f);
-        fadeSeconds = Mathf.Clamp(fadeSeconds, .1f, .35f);
         StartingScenePath = gameObject.scene.path;
         StartingPosition = startingPoint ? startingPoint.position : transform.position;
+        Quaternion startingRotation=startingPoint ? startingPoint.rotation : transform.rotation;
+        // New adventures and death restarts begin on the western Lost Village road.
+        // Sample the actual terrain so the player stands at ground level.
+        if (gameObject.scene.name == "JungleSanctuary_Temple")
+        {
+            var village = GameObject.Find("Lost village forest terrain");
+            var terrain = village ? village.GetComponent<Terrain>() : null;
+            if (terrain && terrain.terrainData)
+            {
+                Vector3 road = new Vector3(-672f,0f,20f);
+                road.y = terrain.transform.position.y + terrain.SampleHeight(road) + .08f;
+                StartingPosition=road;startingRotation=Quaternion.Euler(0f,90f,0f);
+            }
+            else Debug.LogWarning("Lost Village terrain not found; using the scene's original starting point.");
+        }
         var controller = GetComponent<CharacterController>();
         bool enabledBefore = controller && controller.enabled;
         if (controller) controller.enabled = false;
-        transform.SetPositionAndRotation(StartingPosition, startingPoint ? startingPoint.rotation : transform.rotation);
+        transform.SetPositionAndRotation(StartingPosition, startingRotation);
         if (controller) controller.enabled = enabledBefore;
     }
     void OnEnable() { if (health) health.onDefeated.AddListener(Die); }
@@ -53,35 +65,33 @@ public sealed class AadthiPlayerLife : MonoBehaviour
             a.SetBool("IsDead", true);
             a.CrossFadeInFixedTime("Base Layer.Death", .08f, 0);
         }
+        // Begin the transition immediately, regardless of any older scene's
+        // serialized death animation and fade durations.
+        Restarting = true;
+        Time.timeScale = 1f;
+        if (hud) hud.SetDeathFade(1f, true);
         StartCoroutine(DeathAndRestart());
     }
     IEnumerator DeathAndRestart()
     {
+        // Let all health defeat listeners finish before clearing mission state.
+        yield return null;
+        ResetAdventureAfterDeath();
         int index = SceneUtility.GetBuildIndexByScenePath(StartingScenePath);
-        AsyncOperation load = null;
-        if (index >= 0)
-        {
-            // Load behind the death animation, but keep the current scene alive
-            // until the fade is complete so no frame of the new scene flashes.
-            load = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
-            if (load != null) load.allowSceneActivation = false;
-        }
-        yield return new WaitForSecondsRealtime(deathAnimationSeconds);
-        float began = Time.unscaledTime;
-        while (Time.unscaledTime-began < fadeSeconds)
-        {
-            if (hud) hud.SetDeathFade((Time.unscaledTime-began)/fadeSeconds);
-            yield return null;
-        }
-        if (hud) hud.SetDeathFade(1f, true);
-        Restarting = true;
-        Time.timeScale = 1f;
-        if (load != null) load.allowSceneActivation = true;
-        else if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
+        if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
 #if UNITY_EDITOR
         else UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(StartingScenePath, new LoadSceneParameters(LoadSceneMode.Single));
 #else
         else Debug.LogError("The starting scene is missing from the build scene list: " + StartingScenePath);
 #endif
+    }
+    static void ResetAdventureAfterDeath()
+    {
+        TempleGuardianMission.ResetAdventureProgress();
+        var launch = AadthiMarai.Royal.RoyalAdventureSession.TakePendingLaunch();
+        string playerId = launch != null && !string.IsNullOrWhiteSpace(launch.PlayerId)
+            ? launch.PlayerId : PlayerPrefs.GetString("AM.Royal.PlayerId", "");
+        if (!string.IsNullOrWhiteSpace(playerId))
+            AadthiMarai.Royal.RoyalAdventureSaveStore.Clear(playerId);
     }
 }

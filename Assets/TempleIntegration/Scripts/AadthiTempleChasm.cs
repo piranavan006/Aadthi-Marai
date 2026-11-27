@@ -12,6 +12,8 @@ public sealed class AadthiTempleChasm : MonoBehaviour
     AadthiHeroMovement hero;
     JungleHealth health;
     MeshCollider ravineFloorCollider;
+    float previousFallY, stalledFallTime;
+    bool trackingFall;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register()
@@ -63,7 +65,8 @@ public sealed class AadthiTempleChasm : MonoBehaviour
     {
         if (!hero || !health || health.IsDefeated || hero.IsDead) return;
         Vector3 p = hero.transform.position;
-        if (p.x < MinX || p.x > MaxX || p.z < MinZ || p.z > MaxZ) return;
+        if (p.x < MinX || p.x > MaxX || p.z < MinZ || p.z > MaxZ || p.y >= Rim-2.5f)
+        { trackingFall=false;stalledFallTime=0f;return; }
 
         // The visible bottom is uneven. Wait for the hero's feet to reach the
         // actual rock floor instead of stopping the fall at a fixed height.
@@ -73,7 +76,16 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         bool reachedFloor = p.y < -9f && motor && motor.enabled && motor.isGrounded && ravineFloorCollider &&
             ravineFloorCollider.Raycast(new Ray(floorProbe, Vector3.down), out var hit, 1.5f) &&
             feetY <= hit.point.y + Mathf.Max(.12f, motor.skinWidth + .05f);
-        if (reachedFloor || p.y < FailsafeDeathHeight)
+        // A fallen hero can land on older geometry or catch on a pillar before
+        // reaching the generated ravine floor. Do not leave them hanging there.
+        if(!trackingFall){trackingFall=true;previousFallY=p.y;stalledFallTime=0f;}
+        if(Time.deltaTime>0f) {
+            if(p.y < previousFallY-.015f)stalledFallTime=0f;
+            else stalledFallTime+=Time.deltaTime;
+            previousFallY=p.y;
+        }
+        bool landedOnOtherSurface=motor && motor.enabled && motor.isGrounded;
+        if (reachedFloor || landedOnOtherSurface || stalledFallTime>.65f || p.y < FailsafeDeathHeight)
             health.DamageImpact(health.maximumHealth + 1f);
     }
 

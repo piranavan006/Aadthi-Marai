@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using TMPro;
 
+[DefaultExecutionOrder(250)]
 public sealed class AadthiMarkedClue : MonoBehaviour
 {
     public AadthiHeroMovement movement;
@@ -15,27 +16,44 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     public bool RevealStarted { get; private set; }
     public bool RevealFinished { get; private set; }
 
-    const float RiseDistance = 6f;
-    const float RiseDuration = 5.5f;
+    const float RiseDistance = 2.8f;
+    const float RiseDuration = 5.2f;
     bool showing;
     Vector3 restingPosition;
     float revealTime;
     GameObject revealEffects;
     Light revealLight;
+    AudioClip quakeSound;
     LineRenderer[] rays;
     Material rayMaterial;
+    Material fragmentMaterial, crackMaterial, holeMaterial, runeMaterial;
+    Mesh fragmentMesh;
+    Transform fragmentVisual;
+    GameObject floorOpening;
+    readonly System.Collections.Generic.List<Mesh> floorMeshes = new System.Collections.Generic.List<Mesh>();
+    readonly Quaternion[] boneBase = new Quaternion[2], boneApplied = new Quaternion[2];
+    readonly bool[] boneShaken = new bool[2];
+    readonly System.Collections.Generic.List<Transform> rubble = new System.Collections.Generic.List<Transform>();
+    readonly System.Collections.Generic.List<Vector3> rubbleOrigins = new System.Collections.Generic.List<Vector3>();
 
     void Start()
     {
         if (!point) { RevealFinished = true; return; }
-        restingPosition = point.transform.position;
+        // Hide the old tablet and its readable text; the room's reward is the
+        // first relic fragment, only visible after the stone mechanism is solved.
+        foreach(var renderer in point.GetComponentsInChildren<Renderer>(true))renderer.enabled=false;
+        foreach(var collider in point.GetComponentsInChildren<Collider>(true))collider.enabled=false;
+        restingPosition = new Vector3(-99f,1.03f,515.5f);
+        point.transform.SetPositionAndRotation(restingPosition,Quaternion.identity);
+        CreateFragment();
+        point.message="FIRST FRAGMENT RECOVERED\n\nThe first piece of the ancient relic is yours.";
         point.enabled = false;
         point.transform.position = restingPosition - Vector3.up * RiseDistance;
     }
 
     public bool CanRead()
     {
-        if (!RevealFinished || !movement || !point || movement.UiInputBlocked || map && map.IsOpen) return false;
+        if (!RevealFinished || Recorded || !movement || !point || movement.UiInputBlocked || map && map.IsOpen) return false;
         Vector3 eye = movement.transform.position + Vector3.up * 1.7f, delta = point.FocusPosition - eye;
         if (Vector3.Distance(movement.transform.position, point.transform.position) > 3.8f) return false;
         foreach (var hit in Physics.RaycastAll(eye, delta.normalized, delta.magnitude, ~0, QueryTriggerInteraction.Ignore))
@@ -52,6 +70,8 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         Recorded = true; ReadCount++; point.used = true;
         if (sourceQuest) { sourceQuest.inscriptionRead = true; sourceQuest.interactionCount++; }
         if (noteBody) noteBody.text = point.message;
+        if(fragmentVisual)fragmentVisual.gameObject.SetActive(false);
+        if(revealEffects){Destroy(revealEffects);revealEffects=null;revealLight=null;}
         showing = true;
         return true;
     }
@@ -61,7 +81,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         UpdateReveal();
         bool reachable = CanRead();
         if (promptPanel) promptPanel.SetActive(reachable && !(map && map.IsOpen));
-        if (prompt) prompt.text = Recorded ? "[G] READ CLUE AGAIN   •   [J] FIELD NOTE" : "[G] READ THE SUN-MARKED CLUE";
+        if (prompt) prompt.text = "[G] CLAIM THE FIRST FRAGMENT";
         var k = Keyboard.current;
         if (k != null && !(map && map.IsOpen))
         {
@@ -78,19 +98,36 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         {
             Vector3 delta = movement.transform.position - restingPosition;
             delta.y = 0f;
-            // The door must be broken and the player must actually enter the hall.
-            if (!AadthiClueChamberDoor.IsBroken || delta.sqrMagnitude > 64f || movement.transform.position.x < restingPosition.x - 2.5f || Mathf.Abs(movement.transform.position.y - restingPosition.y) > 5f) return;
+            var puzzle=FindFirstObjectByType<AadthiClueStonePuzzle>();
+            if (!AadthiClueChamberDoor.IsBroken || !puzzle || !puzzle.Solved || delta.sqrMagnitude > 225f || Mathf.Abs(movement.transform.position.y - restingPosition.y) > 5f) return;
             RevealStarted = true;
             CreateSunEffect();
+            PlayFloorRumble();
             CreateRisingDust();
+            CreateFloorBreak();
         }
         revealTime += Time.deltaTime;
+        // The altar faces away from the floor opening. Briefly frame the rise
+        // when the player is idle, while leaving manual movement in control.
+        if(revealTime<1.8f && !movement.HasMovementInput)
+        {
+            var follow=movement.view?movement.view.GetComponent<AadthiFollowCamera>():null;
+            if(follow)follow.FaceInteraction(restingPosition-movement.transform.position);
+        }
         float t = Mathf.Clamp01(revealTime / RiseDuration);
-        float ease = t * t * (3f - 2f * t);
+        float rise = Mathf.InverseLerp(1.15f, RiseDuration, revealTime);
+        float ease = rise * rise * (3f - 2f * rise);
         point.transform.position = restingPosition - Vector3.up * (RiseDistance * (1f - ease));
+        for(int i=0;i<rubble.Count;i++)if(rubble[i]) {
+            float angle=i*Mathf.PI*2f/Mathf.Max(1,rubble.Count);
+            float fall=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.42f+i*.025f,1.65f+i*.025f,revealTime));
+            rubble[i].position=rubbleOrigins[i]+new Vector3(Mathf.Cos(angle)*fall*.16f,-fall*.8f,Mathf.Sin(angle)*fall*.16f);
+            rubble[i].rotation=Quaternion.Euler(Mathf.Sin(angle)*fall*20f,0f,-Mathf.Cos(angle)*fall*20f);
+            if(fall>=1f)rubble[i].gameObject.SetActive(false);
+        }
         if (revealEffects)
         {
-            revealEffects.transform.position = point.FocusPosition;
+            revealEffects.transform.position = Vector3.Lerp(restingPosition+Vector3.up*.18f,point.FocusPosition,Mathf.Clamp01(rise*2f));
             var camera = Camera.main;
             if (camera)
             {
@@ -98,7 +135,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
                 if (towardCamera.sqrMagnitude > .01f) revealEffects.transform.rotation = Quaternion.LookRotation(towardCamera, Vector3.up);
             }
             float envelope = Mathf.Sin(t * Mathf.PI);
-            if (revealLight) revealLight.intensity = 0.5f + 4f * envelope;
+            if (revealLight) revealLight.intensity = Mathf.Lerp(.35f,2.4f,Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.7f,2f,revealTime))) - .9f*Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4f,RiseDuration,revealTime));
             if (rays != null)
             {
                 for (int i = 0; i < rays.Length; i++)
@@ -107,7 +144,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
                     Vector3 d = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0);
                     rays[i].SetPosition(0, d * .35f);
                     rays[i].SetPosition(1, d * (1.1f + envelope * (1.3f + .3f * (i % 3))));
-                    Color c = new Color(1f, .66f, .18f, envelope * .7f);
+                    Color c = new Color(1f, .66f, .18f, envelope * .38f);
                     rays[i].startColor = c; c.a = 0f; rays[i].endColor = c;
                 }
             }
@@ -117,11 +154,104 @@ public sealed class AadthiMarkedClue : MonoBehaviour
             point.transform.position = restingPosition;
             RevealFinished = true;
             point.enabled = true;
-            if (revealEffects) Destroy(revealEffects);
-            if (rayMaterial) Destroy(rayMaterial);
         }
     }
 
+    void LateUpdate()
+    {
+        float shake=RevealStarted && !RevealFinished ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.25f,revealTime))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.1f,2.5f,revealTime))) : 0f;
+        var camera=movement && movement.view ? movement.view.GetComponent<Camera>() : Camera.main;
+        // Offset the camera for a clear view of the fragment beyond the hero.
+        // The normal follow camera restores its own position every LateUpdate.
+        if(camera && RevealStarted && !RevealFinished && movement && !movement.IsDead && !movement.HasMovementInput)
+        {
+            float framing = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.35f,1.2f,revealTime)) * (1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4.6f,RiseDuration,revealTime)));
+            camera.transform.position += camera.transform.right * (1.25f * framing);
+        }
+        if(camera && shake>0f && movement && !movement.IsDead)
+        {
+            float phase=revealTime*21f;
+            camera.transform.position+=camera.transform.right*(Mathf.Sin(phase)*.055f*shake)+camera.transform.up*(Mathf.Sin(phase*1.37f)*.032f*shake);
+            camera.transform.rotation*=Quaternion.Euler(Mathf.Sin(phase*1.13f)*.65f*shake,0f,Mathf.Sin(phase*.9f)*1.1f*shake);
+        }
+        if(!movement || !movement.animator || !movement.animator.isHuman || !movement.animator.enabled)return;
+        var bones=new[]{HumanBodyBones.Chest,HumanBodyBones.Head};
+        for(int i=0;i<bones.Length;i++)
+        {
+            var bone=movement.animator.GetBoneTransform(bones[i]);if(!bone)continue;
+            Quaternion current=bone.localRotation;
+            if(boneShaken[i] && Quaternion.Angle(current,boneApplied[i])<.05f)current=boneBase[i];
+            if(shake<=0f || movement.IsDead){if(boneShaken[i])bone.localRotation=current;boneShaken[i]=false;continue;}
+            boneBase[i]=current;
+            boneApplied[i]=current*Quaternion.Euler(Mathf.Sin(revealTime*16f+i)*shake*2f,0f,Mathf.Sin(revealTime*18f+i)*shake*3f);
+            bone.localRotation=boneApplied[i];boneShaken[i]=true;
+        }
+    }
+
+    void CreateFragment()
+    {
+        var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        fragmentMaterial=new Material(shader){color=new Color(.49f,.34f,.16f)};
+        if(fragmentMaterial.HasProperty("_EmissionColor")){fragmentMaterial.EnableKeyword("_EMISSION");fragmentMaterial.SetColor("_EmissionColor",new Color(.16f,.055f,.008f));}
+        var go=new GameObject("First ancient relic fragment",typeof(MeshFilter),typeof(MeshRenderer));
+        fragmentVisual=go.transform;fragmentVisual.SetParent(point.transform,false);fragmentVisual.localPosition=Vector3.zero;fragmentVisual.localRotation=Quaternion.Euler(0f,90f,0f);
+        var vertices=new[]{new Vector3(-.34f,.05f,-.09f),new Vector3(.30f,.05f,-.09f),new Vector3(.42f,.54f,-.07f),new Vector3(.08f,1.25f,-.05f),new Vector3(-.37f,.77f,-.08f),new Vector3(0,.60f,-.18f),
+                           new Vector3(-.34f,.05f,.09f),new Vector3(.30f,.05f,.09f),new Vector3(.42f,.54f,.07f),new Vector3(.08f,1.25f,.05f),new Vector3(-.37f,.77f,.08f),new Vector3(0,.60f,.18f)};
+        var triangles=new System.Collections.Generic.List<int>();
+        for(int i=0;i<5;i++){int n=(i+1)%5;triangles.AddRange(new[]{5,n,i,11,i+6,n+6,i,n,i+6,n,n+6,i+6});}
+        fragmentMesh=new Mesh{name="First fragment faceted stone"};fragmentMesh.vertices=vertices;fragmentMesh.triangles=triangles.ToArray();fragmentMesh.RecalculateNormals();fragmentMesh.RecalculateBounds();
+        go.GetComponent<MeshFilter>().sharedMesh=fragmentMesh;go.GetComponent<MeshRenderer>().sharedMaterial=fragmentMaterial;
+        CreateFragmentSymbol();
+        var focus=new GameObject("Fragment interaction focus").transform;focus.SetParent(fragmentVisual,false);focus.localPosition=Vector3.up*.62f;point.focus=focus;
+    }
+    void CreateFragmentSymbol()
+    {
+        var shader=Shader.Find("Sprites/Default");if(!shader)return;
+        runeMaterial=new Material(shader){name="Golden sun inscription"};
+        var ring=new GameObject("Engraved sun ring").AddComponent<LineRenderer>();
+        ring.transform.SetParent(fragmentVisual,false);ring.useWorldSpace=false;ring.loop=true;ring.positionCount=24;
+        ring.startWidth=ring.endWidth=.025f;ring.material=runeMaterial;
+        ring.startColor=ring.endColor=new Color(1f,.67f,.22f,1f);
+        for(int i=0;i<24;i++){float a=i*Mathf.PI*2f/24f;ring.SetPosition(i,new Vector3(Mathf.Cos(a)*.16f,.59f+Mathf.Sin(a)*.16f,-.19f));}
+        for(int i=0;i<8;i++)
+        {
+            float a=i*Mathf.PI/4f;var d=new Vector3(Mathf.Cos(a),Mathf.Sin(a),0f);
+            var line=new GameObject("Engraved sun ray").AddComponent<LineRenderer>();line.transform.SetParent(fragmentVisual,false);
+            line.useWorldSpace=false;line.positionCount=2;line.startWidth=line.endWidth=.018f;line.material=runeMaterial;
+            line.startColor=line.endColor=new Color(1f,.67f,.22f,1f);
+            var center=new Vector3(0,.59f,-.19f);line.SetPosition(0,center+d*.19f);line.SetPosition(1,center+d*.27f);
+        }
+    }
+    void CreateFloorBreak()
+    {
+        var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        var chamberFloor=GameObject.Find("Chamber floor");var floorRenderer=chamberFloor?chamberFloor.GetComponent<Renderer>():null;
+        crackMaterial=floorRenderer && floorRenderer.sharedMaterial ? new Material(floorRenderer.sharedMaterial) : new Material(shader){color=new Color(.19f,.15f,.10f)};
+        var darkShader=Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+        holeMaterial=new Material(darkShader);if(holeMaterial.HasProperty("_BaseColor"))holeMaterial.SetColor("_BaseColor",new Color(.006f,.004f,.002f,1f));
+        if(holeMaterial.HasProperty("_Color"))holeMaterial.SetColor("_Color",new Color(.006f,.004f,.002f,1f));
+        int count=10;float radius=1.45f;
+        var holeVertices=new Vector3[count+1];var holeTriangles=new int[count*3];
+        for(int i=0;i<count;i++)
+        {
+            float a=i*Mathf.PI*2f/count,r=radius*(i%2==0?1f:.88f);
+            holeVertices[i+1]=new Vector3(Mathf.Cos(a)*r,0,Mathf.Sin(a)*r);
+            holeTriangles[i*3]=0;holeTriangles[i*3+1]=(i+1)%count+1;holeTriangles[i*3+2]=i+1;
+        }
+        var openingMesh=new Mesh{name="Dark broken floor opening"};openingMesh.vertices=holeVertices;openingMesh.triangles=holeTriangles;openingMesh.RecalculateNormals();openingMesh.RecalculateBounds();floorMeshes.Add(openingMesh);
+        floorOpening=new GameObject("Broken floor opening",typeof(MeshFilter),typeof(MeshRenderer));floorOpening.transform.position=restingPosition-Vector3.up*.014f;
+        floorOpening.GetComponent<MeshFilter>().sharedMesh=openingMesh;floorOpening.GetComponent<MeshRenderer>().sharedMaterial=holeMaterial;
+        for(int i=0;i<count;i++)
+        {
+            Vector3 a=holeVertices[i+1],b=holeVertices[(i+1)%count+1];
+            var mesh=new Mesh{name="Fractured floor stone"};
+            mesh.vertices=new[]{Vector3.zero,a,b,Vector3.down*.16f,a+Vector3.down*.16f,b+Vector3.down*.16f};
+            mesh.triangles=new[]{0,2,1,3,4,5,0,1,3,1,4,3,1,2,4,2,5,4,2,0,5,0,3,5};mesh.RecalculateNormals();mesh.RecalculateBounds();floorMeshes.Add(mesh);
+            var go=new GameObject("Falling fractured floor slab",typeof(MeshFilter),typeof(MeshRenderer));
+            go.transform.position=restingPosition+Vector3.up*.018f;go.GetComponent<MeshFilter>().sharedMesh=mesh;go.GetComponent<MeshRenderer>().sharedMaterial=crackMaterial;
+            rubble.Add(go.transform);rubbleOrigins.Add(go.transform.position);
+        }
+    }
     void CreateSunEffect()
     {
         revealEffects = new GameObject("Sun clue reveal glow");
@@ -129,13 +259,13 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         revealLight = revealEffects.AddComponent<Light>();
         revealLight.type = LightType.Point;
         revealLight.color = new Color(1f, .64f, .23f);
-        revealLight.range = 10f;
+        revealLight.range = 6f;
         revealLight.intensity = 0f;
         revealLight.shadows = LightShadows.None;
         Shader shader = Shader.Find("Sprites/Default");
         if (!shader) return;
         rayMaterial = new Material(shader);
-        rays = new LineRenderer[16];
+        rays = new LineRenderer[8];
         for (int i = 0; i < rays.Length; i++)
         {
             var beam = new GameObject("Sun ray " + (i + 1));
@@ -143,12 +273,29 @@ public sealed class AadthiMarkedClue : MonoBehaviour
             var line = beam.AddComponent<LineRenderer>();
             line.useWorldSpace = false;
             line.positionCount = 2;
-            line.startWidth = .10f; line.endWidth = .015f;
+            line.startWidth = .035f; line.endWidth = .005f;
             line.material = rayMaterial;
             line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             line.receiveShadows = false;
             rays[i] = line;
         }
+    }
+
+    void PlayFloorRumble()
+    {
+        if(!revealEffects)return;
+        const int rate=22050;var data=new float[rate*2];var random=new System.Random(4711);float low=0f;
+        for(int i=0;i<data.Length;i++)
+        {
+            float t=(float)i/rate,noise=(float)random.NextDouble()*2f-1f;
+            low+=(noise-low)*.07f;
+            float rumble=Mathf.Clamp01(t*8f)*Mathf.Exp(-t*1.25f);
+            float crack=t>.35f?Mathf.Exp(-(t-.35f)*13f):0f;
+            float impact=t>.95f?Mathf.Exp(-(t-.95f)*9f):0f;
+            data[i]=Mathf.Clamp(low*1.25f*rumble+noise*.32f*crack+Mathf.Sin(t*140f)*.3f*impact,-.95f,.95f);
+        }
+        quakeSound=AudioClip.Create("Clue floor cracking",data.Length,1,rate,false);quakeSound.SetData(data,0);
+        var sound=revealEffects.AddComponent<AudioSource>();sound.playOnAwake=false;sound.spatialBlend=.15f;sound.PlayOneShot(quakeSound,.8f);
     }
 
     void CreateRisingDust()
@@ -167,6 +314,30 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         main.startColor = new Color(.48f, .37f, .25f, .3f);
         main.gravityModifier = -.08f;
         main.maxParticles = 64;
+        // Unity's built-in default particle material is unsupported by URP
+        // and otherwise renders as bright pink squares.
+        var shader = Shader.Find("Universal Render Pipeline/Particles/Unlit") ?? Shader.Find("Sprites/Default");
+        if (!shader) { Destroy(dust); return; }
+        var material = new Material(shader);
+        var texture = new Texture2D(32,32,TextureFormat.RGBA32,false);
+        var pixels = new Color[32*32];
+        for (int y=0;y<32;y++) for (int x=0;x<32;x++)
+        {
+            float dx=(x-15.5f)/15.5f, dy=(y-15.5f)/15.5f;
+            float alpha=Mathf.Pow(Mathf.Clamp01(1f-Mathf.Sqrt(dx*dx+dy*dy)),1.7f);
+            pixels[y*32+x]=new Color(1f,1f,1f,alpha);
+        }
+        texture.SetPixels(pixels);texture.Apply();
+        if(material.HasProperty("_BaseMap"))material.SetTexture("_BaseMap",texture);
+        if(material.HasProperty("_MainTex"))material.SetTexture("_MainTex",texture);
+        if(material.HasProperty("_BaseColor"))material.SetColor("_BaseColor",Color.white);
+        if(material.HasProperty("_Surface"))material.SetFloat("_Surface",1f);
+        if(material.HasProperty("_SrcBlend"))material.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        if(material.HasProperty("_DstBlend"))material.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if(material.HasProperty("_ZWrite"))material.SetFloat("_ZWrite",0f);
+        material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");material.renderQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent;
+        dust.GetComponent<ParticleSystemRenderer>().sharedMaterial=material;
+        Destroy(material,5f);Destroy(texture,5f);
         var emission = particles.emission;
         emission.rateOverTime = 18f;
         var shape = particles.shape;
@@ -179,6 +350,14 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     }
 
     public void CloseNote() { showing = false; }
+    void OnDestroy()
+    {
+        foreach(var part in rubble)if(part)Destroy(part.gameObject);
+        if(floorOpening)Destroy(floorOpening);foreach(var mesh in floorMeshes)if(mesh)Destroy(mesh);
+        if(fragmentMesh)Destroy(fragmentMesh);
+        if(fragmentMaterial)Destroy(fragmentMaterial);if(crackMaterial)Destroy(crackMaterial);if(holeMaterial)Destroy(holeMaterial);if(runeMaterial)Destroy(runeMaterial);
+        if(revealEffects)Destroy(revealEffects);if(rayMaterial)Destroy(rayMaterial);if(quakeSound)Destroy(quakeSound);
+    }
 }
 
 

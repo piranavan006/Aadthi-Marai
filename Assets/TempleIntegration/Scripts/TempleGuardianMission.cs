@@ -5,11 +5,11 @@ using UnityEngine.InputSystem;
 
 // Scene-specific mission controller; created at runtime so existing authored
 // scene objects and unrelated unsaved scene edits are not overwritten.
+[DefaultExecutionOrder(350)]
 public sealed class TempleGuardianMission : MonoBehaviour
 {
     public static TempleGuardianMission Instance { get; private set; }
     static TempleGuardianProgress progress = new TempleGuardianProgress();
-    static bool deathDuringBattle;
     readonly TempleSpiritsTrial trial = new TempleSpiritsTrial();
     readonly Transform[] dials = new Transform[3];
     readonly TextMesh[] labels = new TextMesh[3];
@@ -41,7 +41,10 @@ public sealed class TempleGuardianMission : MonoBehaviour
     AadthiHeroMovement hero;
     JungleHealth heroHealth;
     AadthiTempleDoor entrance, approach;
-    GameObject shrine, relic, seal;
+    GameObject shrine, relic, seal, templeKey, keyholePlate;
+    Material templeKeyMaterial;
+    static Vector3 lastKeyPosition;
+    static bool hasKeyPosition;
     string notice;
     float noticeUntil, nextAction, attackWindup;
     int attacker = -1;
@@ -49,14 +52,34 @@ public sealed class TempleGuardianMission : MonoBehaviour
     Renderer swordBlade;
     GameObject bladeGlow;
     static readonly Vector3 ShrinePosition = new Vector3(-252f, .5f, 190f);
+    const float BridgeX = -252f, BridgeDeckY = .55f, BridgeTime = 28f;
+    static readonly string[] BridgeSymbols = { "SUN", "SERPENT", "MOON" };
+    static readonly int[] BridgeOrder = { 0, 2, 1 };
+    readonly Transform[] bridgeWheels = new Transform[3];
+    readonly Transform[] bridgeWheelLabels = new Transform[3];
+    readonly Transform[] bridgeDecks = new Transform[6];
+    readonly bool[] bridgeStonePassed = new bool[6];
+    int currentBridgeStone = -1;
+    int bridgeStep;
+    float bridgeDeadline;
+    bool bridgeLocked;
+    bool wheelTurning, bladeClaiming, keyTurning;
+    float keyReachWeight,keyCameraBlend;
+    Camera keyCamera;AadthiFollowCamera keyFollow;bool keyFollowWasEnabled;
+    Vector3 keyCameraStart;Quaternion keyCameraStartRotation;CursorLockMode keyCursorLock;
+    Transform relicBlade, relicHandle, relicPalmSocket;
+    Mesh relicStoneMesh;
+    float bladeReachWeight, bladeEffort;
+    Transform activeWheel;
+    float wheelReachWeight;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-    static void ResetSession() { progress = new TempleGuardianProgress(); deathDuringBattle = false; Instance = null; }
-    // Explicit fresh adventures reset story state; ordinary death reloads keep it.
+    static void ResetSession() { progress = new TempleGuardianProgress(); Instance = null; hasKeyPosition=false; }
+    // New games, explicit restarts and death all begin with fresh story state.
     public static void ResetAdventureProgress()
     {
         progress = new TempleGuardianProgress();
-        deathDuringBattle = false;
+        hasKeyPosition=false;
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register() { SceneManager.sceneLoaded -= Install; SceneManager.sceneLoaded += Install; }
@@ -85,7 +108,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if (!hero || !entrance || !approach || !statues[0] || !statues[1])
         { Debug.LogError("Stone guardian mission: required scene objects missing; mission disabled without locking door."); Destroy(gameObject); return; }
         heroHealth = hero.GetComponent<JungleHealth>();
-        if (heroHealth) heroHealth.onDefeated.AddListener(OnHeroDefeated);
+        entrance.edgeHinges=true;entrance.swingDegrees=88f;
         for (int i = 0; i < 2; i++) { originalPositions[i] = statues[i].transform.position; originalRotations[i] = statues[i].transform.rotation; }
         AttachGuardianColliders();
         AttachGuardianDetails();
@@ -95,33 +118,36 @@ public sealed class TempleGuardianMission : MonoBehaviour
         for (int i = 0; i < 2; i++)
             if (!statues[i].GetComponent<GuardianArmorAppearance>())
                 statues[i].gameObject.AddComponent<GuardianArmorAppearance>();
+        // Preserve defeated guardian visuals if the scene is re-entered mid-objective.
+        for(int i=0;i<2;i++)
+        {
+            bool defeated=i==0?progress.FirstGuardianDefeated:progress.SecondGuardianDefeated;
+            if(defeated){health[i]=0f;if(guardianColliders[i])guardianColliders[i].enabled=false;if(statues[i])statues[i].gameObject.SetActive(false);}
+        }
         BuildShrine(); BuildSeal();
         foreach (var part in hero.GetComponentsInChildren<Transform>(true))
             if (part.name == "Katana Blade") { swordBlade = part.GetComponent<Renderer>(); break; }
         playerCombat = hero.GetComponent<AadthiKatanaCombat>();
-        if (progress.Current == TempleGuardianProgress.Objective.ClaimBlade && relic) relic.SetActive(true);
+        bridgeLocked = progress.Current >= TempleGuardianProgress.Objective.ClaimBlade;
+        if (bridgeLocked && relic) { relic.SetActive(true); if (relicBlade) relicBlade.gameObject.SetActive(!progress.BladeClaimed); }
         if (progress.BladeClaimed) SetAncientWeapon(true);
-        if (deathDuringBattle && progress.Current == TempleGuardianProgress.Objective.DefeatGuardians)
-        {
-            deathDuringBattle = false; progress.ResetBattleAfterDeath();
-            var cc = hero.GetComponent<CharacterController>(); if (cc) cc.enabled = false;
-            hero.transform.position = new Vector3(-260f, 2.85f, 264f);
-            if (cc) cc.enabled = true;
-        }
         ready = true;
         if (progress.Current == TempleGuardianProgress.Objective.DefeatGuardians)
         { awakened = true; nextAction = Time.time + 2.5f; StartCoroutine(Awaken()); }
         if (progress.Current >= TempleGuardianProgress.Objective.EnterTemple) OpenEntrance();
+        else if (progress.Current == TempleGuardianProgress.Objective.FindTempleKey && hasKeyPosition) SpawnTempleKey(lastKeyPosition);
+        else if (progress.Current == TempleGuardianProgress.Objective.UnlockTempleDoor){SpawnTempleKey(entrance.transform.position);if(templeKey)templeKey.SetActive(false);}
     }
-    void OnHeroDefeated() { if (progress.Current == TempleGuardianProgress.Objective.DefeatGuardians) deathDuringBattle = true; }
     void OnDestroy()
     {
-        if (heroHealth) heroHealth.onDefeated.RemoveListener(OnHeroDefeated);
+        if ((wheelTurning || bladeClaiming || keyTurning) && hero && !hero.IsDead) hero.UiInputBlocked = false;
         if (swordBlade && originalBladeMaterial) swordBlade.sharedMaterial=originalBladeMaterial;
         if (ancientBladeMaterial) Destroy(ancientBladeMaterial);
         if (trailMaterial) Destroy(trailMaterial);
         for (int i = 0; i < 2; i++) SetGuardianEyes(i, false);
         if (guardianEyeGlow) Destroy(guardianEyeGlow);
+        if (relicStoneMesh) Destroy(relicStoneMesh);
+        if (templeKeyMaterial) Destroy(templeKeyMaterial);
         if (Instance == this) Instance = null;
     }
     public bool IsEntrance(AadthiTempleDoor door) => door == entrance;
@@ -150,21 +176,30 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if (progress.Current == TempleGuardianProgress.Objective.InvestigateEntrance && (approach.Opening || approach.OpenFraction > .18f || Horizontal(pos, entrance.transform.position) < 15f))
         { progress.DiscoverEntrance(); Notify("BEWARE: Only the ancient blade can defeat the stone guardians. Search outside the southern gate.", 10); }
         if (progress.Current == TempleGuardianProgress.Objective.DiscoverShrine && Horizontal(pos, ShrinePosition) < 9f)
-        { progress.DiscoverShrine(); Notify("TRIAL OF THREE SPIRITS: Read the tablet. Rotate each stone with F.", 7); }
+        { progress.DiscoverShrine(); Notify("BROKEN BRIDGE: Find the bear's ancient clue, then turn the symbol wheels with F.", 8); }
+        UpdateBridge();
         bool nearTemple = Horizontal(pos, entrance.transform.position) < 15f;
-        if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.EnterTemple && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
+        if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.FindTempleKey && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
         {
             awakened = true; nextAction = Time.time + 2.5f; StartCoroutine(Awaken());
             Notify(progress.BladeClaimed ? "THE GUARDIANS AWAKEN! Use the ancient blade!" : "THE GUARDIANS AWAKEN! Find the ancient blade!", 7);
         }
         if (progress.Current == TempleGuardianProgress.Objective.ReturnToTemple && nearTemple)
         { progress.BeginBattle(); Notify("THE GUARDIANS AWAKEN! Use the ancient blade!", 7); }
-        if (awakened && progress.Current < TempleGuardianProgress.Objective.EnterTemple) UpdateBattle();
-        if (progress.Current == TempleGuardianProgress.Objective.EnterTemple && pos.z > entrance.transform.position.z + 2f && Mathf.Abs(pos.x - entrance.transform.position.x) < 4f)
-            progress.EnterTemple();
+        if (awakened && progress.Current < TempleGuardianProgress.Objective.FindTempleKey) UpdateBattle();
+        if (templeKey && !keyTurning && progress.Current==TempleGuardianProgress.Objective.FindTempleKey)
+        {
+            templeKey.transform.position=lastKeyPosition+Vector3.up*(.08f*Mathf.Sin(Time.time*2.2f));
+            templeKey.transform.Rotate(Vector3.up,45f*Time.deltaTime,Space.World);
+        }
+        if (progress.Current == TempleGuardianProgress.Objective.EnterTemple && entrance.OpenFraction>.85f && pos.z > entrance.transform.position.z + 2f && Mathf.Abs(pos.x - entrance.transform.position.x) < 4f)
+        {
+            if(progress.EnterTemple())TemplePastVision.Begin(hero,entrance.transform);
+        }
         if (Keyboard.current != null && !hero.UiInputBlocked)
         {
             if (Keyboard.current.fKey.wasPressedThisFrame) Interact();
+            if (Keyboard.current.kKey.wasPressedThisFrame) TryUnlockTemple();
             if (progress.BladeClaimed && Keyboard.current.vKey.wasPressedThisFrame)
             { SetAncientWeapon(!specialEquipped); Notify(specialEquipped ? "ANCIENT BLADE EQUIPPED" : "ORDINARY KATANA EQUIPPED", 3); }
         }
@@ -172,36 +207,50 @@ public sealed class TempleGuardianMission : MonoBehaviour
     void Interact()
     {
         var stage = progress.Current;
+        if(stage==TempleGuardianProgress.Objective.FindTempleKey && templeKey && Horizontal(hero.transform.position,templeKey.transform.position)<2.6f && Mathf.Abs(hero.transform.position.y-templeKey.transform.position.y)<2.5f)
+        {
+            if(progress.CollectTempleKey()){templeKey.SetActive(false);Notify("TEMPLE KEY COLLECTED. Go to the door and press K.",7);}
+            return;
+        }
         if (stage == TempleGuardianProgress.Objective.SolveTrial)
         {
-            int clue = -1; float clueDistance = 1.65f;
-            for (int i=0;i<3;i++) { float d=Horizontal(hero.transform.position,clueStones[i].position); if(d<clueDistance){clueDistance=d;clue=i;} }
-            if (clue>=0)
-            {
-                if (!clueRead[clue]) { clueRead[clue]=true; cluesFound++; }
-                string[] verse={"FIRST: Dawn lights the path.","SECOND: Night follows the light.","THIRD: The serpent guards the end."};
-                Notify("CARVING " + (clue+1) + ": " + verse[clue] + "  (" + cluesFound + "/3)", 7);
-                if(cluesFound==3) Notify("CARVING " + (clue+1) + ": " + verse[clue] + " All 3 found: now touch the spirits in verse order.",9);
-                return;
-            }
-            int best = -1; float distance = 1.8f;
-            for (int i=0;i<3;i++) { float d=Horizontal(hero.transform.position,dials[i].position); if(d<distance){distance=d;best=i;} }
-            if (best>=0)
-            {
-                if (cluesFound<3) { Notify("Find and read the three marked carvings around the shrine first. (" + cluesFound + "/3)",5); return; }
-                var result=trial.Select(best);
-                if (result==TempleSpiritsTrial.Result.Wrong) Notify("The stones grow dark. Wrong order — try again.",4);
-                else if (result==TempleSpiritsTrial.Result.Correct) Notify("A spirit answers. Keep following the verses. (" + trial.Step + "/3)",4);
-                else if (result==TempleSpiritsTrial.Result.Solved && progress.CompleteTrial())
-                { relic.SetActive(true); Notify("THE SHRINE AWAKENS. Take the ancient blade with F.",8); }
-                RefreshDials();
-            }
+            int best = -1; float distance = 2.1f;
+            for (int i=0;i<3;i++) { float d=Horizontal(hero.transform.position,bridgeWheels[i].position); if(d<distance){distance=d;best=i;} }
+            if (best < 0) return;
+            if (!InFrontOfWheel(bridgeWheels[best])) { Notify("Stand in front of the wheel and face it to turn it.", 3); return; }
+            var inventory = hero.GetComponent<AadthiMedkit>();
+            if (!inventory || !inventory.HasBridgeClue) { Notify("Find and claim the ancient clue with the skeletons' medkits first.", 5); return; }
+            if (wheelTurning) return;
+            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("Sheathe your blade before turning the wheel.", 3); return; }
+            var controller=hero.GetComponent<CharacterController>();
+            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("Stand on firm ground to turn the wheel.", 3); return; }
+            if (bridgeStep >= BridgeOrder.Length) { Notify("The bridge is rising. Cross before time runs out!", 3); return; }
+            StartCoroutine(TurnBridgeWheel(best));
         }
         else if (stage == TempleGuardianProgress.Objective.ClaimBlade && Horizontal(hero.transform.position, relic.transform.position) < 2.5f)
         {
-            if (progress.ClaimBlade()) { relic.SetActive(false); SetAncientWeapon(true); Notify("BLADE OF THE ANCIENTS CLAIMED. Return to the temple; E draws it, V switches blades.", 9); }
+            if (bladeClaiming) return;
+            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("Sheathe your blade before claiming the ancient sword.", 3); return; }
+            var controller=hero.GetComponent<CharacterController>();
+            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("Stand on firm ground to claim the sword.", 3); return; }
+            StartCoroutine(ClaimAncientBlade());
         }
-        else if (EntranceLocked && entrance.CanInteract()) Notify("The guardians protect the temple. Find the ancient blade.", 4);
+        else if (EntranceLocked && entrance.CanInteract())
+        {
+            if(stage==TempleGuardianProgress.Objective.FindTempleKey)Notify("Find the key left by the fallen guardian.",4);
+            else if(stage==TempleGuardianProgress.Objective.UnlockTempleDoor)Notify("Press K to unlock the temple door.",4);
+            else Notify("The guardians protect the temple. Find the ancient blade.",4);
+        }
+    }
+    bool InFrontOfWheel(Transform wheel)
+    {
+        if (!hero || !wheel) return false;
+        Vector3 front=Vector3.ProjectOnPlane(wheel.up,Vector3.up).normalized;
+        Vector3 fromWheel=Vector3.ProjectOnPlane(hero.transform.position-wheel.position,Vector3.up);
+        Vector3 facing=Vector3.ProjectOnPlane(hero.transform.forward,Vector3.up);
+        return fromWheel.sqrMagnitude>.01f && facing.sqrMagnitude>.01f &&
+               Vector3.Dot(fromWheel.normalized,front)>.5f &&
+               Vector3.Dot(facing.normalized,-fromWheel.normalized)>.55f;
     }
     System.Collections.IEnumerator Awaken()
     {
@@ -424,8 +473,14 @@ public sealed class TempleGuardianMission : MonoBehaviour
             SetGuardianEyes(target, false);
             if(attacker==target){attacker=-1;if(slamWarning)slamWarning.SetActive(false); nextAction=Time.time+1f;}
             StartCoroutine(GuardianStoneDefeat.Collapse(statues[target].transform, target));
+            Vector3 keyFromStatue=statues[target].bounds.center;keyFromStatue.y=hero.transform.position.y+.7f;
             progress.DefeatGuardian(target);Notify("A guardian has fallen!",3);
-            if(progress.Current==TempleGuardianProgress.Objective.EnterTemple){OpenEntrance();Notify("THE GUARDIANS HAVE FALLEN. Enter the temple.",8);}
+            if(progress.Current==TempleGuardianProgress.Objective.FindTempleKey)
+            {
+                lastKeyPosition=keyFromStatue;hasKeyPosition=true;
+                StartCoroutine(RevealTempleKey());
+                Notify("BOTH GUARDIANS HAVE FALLEN. Find the temple key.",8);
+            }
         }
         return true;
     }
@@ -437,15 +492,15 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if(!ancientBladeMaterial && originalBladeMaterial)
         {
             ancientBladeMaterial=new Material(originalBladeMaterial) { name="Ancient katana - runtime glow" };
-            if(ancientBladeMaterial.HasProperty("_BaseColor")) ancientBladeMaterial.SetColor("_BaseColor",new Color(.16f,.75f,.30f));
-            if(ancientBladeMaterial.HasProperty("_EmissionColor")) ancientBladeMaterial.SetColor("_EmissionColor",new Color(.12f,1.4f,.35f));
+            if(ancientBladeMaterial.HasProperty("_BaseColor")) ancientBladeMaterial.SetColor("_BaseColor",new Color(.72f,.49f,.29f));
+            if(ancientBladeMaterial.HasProperty("_EmissionColor")) ancientBladeMaterial.SetColor("_EmissionColor",new Color(.28f,.065f,.018f));
             ancientBladeMaterial.EnableKeyword("_EMISSION");
         }
         if(originalBladeMaterial) swordBlade.sharedMaterial=equipped && ancientBladeMaterial ? ancientBladeMaterial : originalBladeMaterial;
         if(!bladeGlow)
         {
             bladeGlow=new GameObject("Ancient blade energy"); bladeGlow.transform.SetParent(swordBlade.transform,false);
-            var light=bladeGlow.AddComponent<Light>(); light.type=LightType.Point;light.color=new Color(.15f,1f,.4f);light.range=2f;light.intensity=1.5f;
+            var light=bladeGlow.AddComponent<Light>(); light.type=LightType.Point;light.color=new Color(1f,.34f,.09f);light.range=1.4f;light.intensity=.38f;
             for(int i=0;i<5;i++)
             {
                 var rune=GameObject.CreatePrimitive(PrimitiveType.Cube);rune.name="Glowing ancient rune";
@@ -459,12 +514,125 @@ public sealed class TempleGuardianMission : MonoBehaviour
             var trailObj=new GameObject("Ancient blade attack trail");trailObj.transform.SetParent(bladeGlow.transform,false);
             trailObj.transform.localPosition=new Vector3(0,.62f,0);
             bladeTrail=trailObj.AddComponent<TrailRenderer>();bladeTrail.time=.18f;bladeTrail.startWidth=.14f;bladeTrail.endWidth=.01f;bladeTrail.minVertexDistance=.04f;
-            bladeTrail.startColor=new Color(.3f,1f,.55f,.9f);bladeTrail.endColor=new Color(.05f,.7f,.25f,0f);bladeTrail.emitting=false;
+            bladeTrail.startColor=new Color(1f,.55f,.18f,.65f);bladeTrail.endColor=new Color(.65f,.12f,.035f,0f);bladeTrail.emitting=false;
             var shader=Shader.Find("Sprites/Default");
             if(shader){trailMaterial=new Material(shader){name="Ancient blade trail"};bladeTrail.sharedMaterial=trailMaterial;}
         }
         bladeGlow.SetActive(equipped && hero.IsKatanaDrawn);
         if(bladeTrail&&!equipped){bladeTrail.emitting=false;bladeTrail.Clear();}
+    }
+    System.Collections.IEnumerator RevealTempleKey()
+    {
+        yield return new WaitForSeconds(.6f);
+        if(progress.Current==TempleGuardianProgress.Objective.FindTempleKey && !templeKey)SpawnTempleKey(lastKeyPosition);
+    }
+    void SpawnTempleKey(Vector3 at)
+    {
+        if(templeKey)return;
+        templeKey=new GameObject("Ancient temple key");templeKey.transform.SetParent(transform,false);templeKey.transform.position=at;
+        var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");
+        if(shader){templeKeyMaterial=new Material(shader){color=new Color(.70f,.43f,.12f)};if(templeKeyMaterial.HasProperty("_Metallic"))templeKeyMaterial.SetFloat("_Metallic",.65f);if(templeKeyMaterial.HasProperty("_Smoothness"))templeKeyMaterial.SetFloat("_Smoothness",.32f);}
+        // A ring and a toothed shaft, deliberately free of collision so debris cannot trap the pickup.
+        for(int i=0;i<14;i++)
+        {
+            float a=i*Mathf.PI*2f/14f;var part=GameObject.CreatePrimitive(PrimitiveType.Sphere);part.name="Key ring";part.transform.SetParent(templeKey.transform,false);
+            part.transform.localPosition=new Vector3(Mathf.Cos(a)*.16f,.17f+Mathf.Sin(a)*.16f,0);part.transform.localScale=Vector3.one*.075f;
+            var c=part.GetComponent<Collider>();if(c)c.enabled=false;if(templeKeyMaterial)part.GetComponent<Renderer>().sharedMaterial=templeKeyMaterial;
+        }
+        var shaft=GameObject.CreatePrimitive(PrimitiveType.Cylinder);shaft.name="Key shaft";shaft.transform.SetParent(templeKey.transform,false);shaft.transform.localPosition=new Vector3(0,-.14f,0);shaft.transform.localScale=new Vector3(.07f,.17f,.07f);if(shaft.GetComponent<Collider>())shaft.GetComponent<Collider>().enabled=false;if(templeKeyMaterial)shaft.GetComponent<Renderer>().sharedMaterial=templeKeyMaterial;
+        for(int i=0;i<2;i++){var tooth=GameObject.CreatePrimitive(PrimitiveType.Cube);tooth.name="Key tooth";tooth.transform.SetParent(templeKey.transform,false);tooth.transform.localPosition=new Vector3(.07f,-.23f-i*.07f,0);tooth.transform.localScale=new Vector3(.16f,.045f,.07f);if(tooth.GetComponent<Collider>())tooth.GetComponent<Collider>().enabled=false;if(templeKeyMaterial)tooth.GetComponent<Renderer>().sharedMaterial=templeKeyMaterial;}
+    }
+    bool TryUnlockTemple()
+    {
+        if(progress.Current!=TempleGuardianProgress.Objective.UnlockTempleDoor || keyTurning)return false;
+        if(!entrance || !entrance.CanInteract()){Notify("Take the temple key to the entrance door.",3);return false;}
+        var motor=hero?hero.GetComponent<CharacterController>():null;
+        if(!motor || !motor.enabled || !(motor.isGrounded || hero.HasGroundSupport)){Notify("Stand on firm ground to use the key.",3);return false;}
+        if(hero.IsKatanaBusy){Notify("Finish the current action first.",2);return false;}
+        StartCoroutine(UseTempleKey());return true;
+    }
+    System.Collections.IEnumerator UseTempleKey()
+    {
+        keyTurning=true;keyReachWeight=0f;bool finished=false;bool wasBlocked=hero.UiInputBlocked;
+        var motor=hero.GetComponent<CharacterController>();var follow=hero.view?hero.view.GetComponent<AadthiFollowCamera>():null;
+        if(!follow && Camera.main)follow=Camera.main.GetComponent<AadthiFollowCamera>();
+        try
+        {
+            // Keep the key hand free: first return a drawn katana to its sheath.
+            if(hero.IsKatanaDrawn)
+            {
+                hero.ToggleKatana();hero.UiInputBlocked=true;
+                float waited=0f;
+                while(hero && !hero.IsDead && hero.IsKatanaBusy && waited<4f){waited+=Time.deltaTime;yield return null;}
+                if(!hero || hero.IsDead || hero.IsKatanaDrawn)yield break;
+            }
+            else hero.UiInputBlocked=true;
+            if(!templeKey){SpawnTempleKey(entrance.transform.position);if(!templeKey)yield break;}
+            templeKey.SetActive(true);templeKey.transform.localScale=Vector3.one*.6f;
+            keyCamera=Camera.main;keyFollow=follow;keyCameraBlend=0f;
+            if(keyCamera)
+            {
+                keyCameraStart=keyCamera.transform.position;keyCameraStartRotation=keyCamera.transform.rotation;keyCursorLock=Cursor.lockState;
+                if(keyFollow){keyFollowWasEnabled=keyFollow.enabled;keyFollow.enabled=false;}
+            }
+            Vector3 inward=Vector3.ProjectOnPlane(entrance.transform.forward,Vector3.up).normalized;
+            if(inward.sqrMagnitude<.01f)inward=Vector3.forward;
+            Vector3 lockPoint=entrance.transform.position+entrance.transform.right*.22f+Vector3.up*1.34f-inward*.15f;
+            MakeDoorKeyhole(lockPoint,inward);
+            Vector3 stand=lockPoint-inward*.80f;stand.y=hero.transform.position.y;
+            Vector3 offset=Vector3.ProjectOnPlane(stand-hero.transform.position,Vector3.up);
+            float approach=Mathf.Clamp(offset.magnitude/1.7f,.45f,2.4f),duration=approach+2.0f,elapsed=0f;
+            var right=hero.animator && hero.animator.isHuman?hero.animator.GetBoneTransform(HumanBodyBones.RightHand):null;
+            while(elapsed<duration)
+            {
+                if(!hero || hero.IsDead || !entrance || !templeKey || !motor || !motor.enabled)yield break;
+                elapsed+=Time.deltaTime;
+                Vector3 step=Vector3.ProjectOnPlane(stand-hero.transform.position,Vector3.up);
+                if(elapsed<approach && step.sqrMagnitude>.0004f)motor.Move(Vector3.ClampMagnitude(step,Time.deltaTime*2.2f));
+                Vector3 face=Vector3.ProjectOnPlane(lockPoint-hero.transform.position,Vector3.up);
+                if(face.sqrMagnitude>.001f)hero.transform.rotation=Quaternion.RotateTowards(hero.transform.rotation,Quaternion.LookRotation(face),480f*Time.deltaTime);
+                if(follow && follow.enabled)follow.FaceInteraction(Quaternion.Euler(0f,32f,0f)*face);
+                float reach=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(approach*.55f,approach+.35f,elapsed));
+                float release=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(duration-.32f,duration,elapsed));
+                keyReachWeight=reach*(1f-release);
+                Vector3 from=right?right.position:hero.transform.position+Vector3.up*1.2f+hero.transform.right*.25f;
+                Vector3 inserted=lockPoint-inward*(.29f*.6f);
+                templeKey.transform.position=Vector3.Lerp(from,inserted,reach);
+                float turn=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(approach+.45f,approach+1.40f,elapsed));
+                Quaternion keyFacing=Quaternion.LookRotation(inward,Vector3.up)*Quaternion.Euler(-90f,0f,0f);
+                templeKey.transform.rotation=keyFacing*Quaternion.AngleAxis(turn*70f,Vector3.up);
+                yield return null;
+            }
+            if(hero && !hero.IsDead && progress.UnlockTempleDoor())
+            {OpenEntrance();Notify("THE TEMPLE DOOR IS OPENING",5);finished=true;}
+        }
+        finally
+        {
+            keyReachWeight=0f;keyTurning=false;
+            if(keyCamera){keyCamera.transform.position=keyCameraStart;keyCamera.transform.rotation=keyCameraStartRotation;}
+            if(keyFollow){keyFollow.enabled=keyFollowWasEnabled;if(keyFollowWasEnabled && keyCursorLock==CursorLockMode.Locked && Application.isFocused)keyFollow.CaptureCursor();}
+            keyCamera=null;keyFollow=null;
+            if(templeKey){if(finished){Destroy(templeKey);templeKey=null;}else {templeKey.SetActive(false);templeKey.transform.localScale=Vector3.one;}}
+            if(!finished && keyholePlate){Destroy(keyholePlate);keyholePlate=null;}
+            if(hero && !hero.IsDead)hero.UiInputBlocked=wasBlocked;
+        }
+    }
+    void MakeDoorKeyhole(Vector3 position,Vector3 inward)
+    {
+        if(keyholePlate || !entrance || !entrance.rightPanel)return;
+        keyholePlate=GameObject.CreatePrimitive(PrimitiveType.Cube);keyholePlate.name="Temple keyhole plate";
+        keyholePlate.transform.SetParent(entrance.rightPanel,true);keyholePlate.transform.position=position+inward*.015f;
+        keyholePlate.transform.rotation=Quaternion.LookRotation(inward,Vector3.up);
+        var scale=entrance.rightPanel.lossyScale;
+        keyholePlate.transform.localScale=new Vector3(.18f/Mathf.Abs(scale.x),.23f/Mathf.Abs(scale.y),.025f/Mathf.Abs(scale.z));
+        var collider=keyholePlate.GetComponent<Collider>();if(collider)collider.enabled=false;
+        var renderer=keyholePlate.GetComponent<Renderer>();if(templeKeyMaterial)renderer.sharedMaterial=templeKeyMaterial;
+        var block=new MaterialPropertyBlock();block.SetColor("_BaseColor",new Color(.18f,.11f,.045f));block.SetColor("_Color",new Color(.18f,.11f,.045f));renderer.SetPropertyBlock(block);
+        var slot=GameObject.CreatePrimitive(PrimitiveType.Cube);slot.name="Temple keyhole";slot.transform.SetParent(keyholePlate.transform,false);
+        slot.transform.localPosition=new Vector3(0,0,-.55f);slot.transform.localScale=new Vector3(.18f,.40f,.25f);
+        var slotCollider=slot.GetComponent<Collider>();if(slotCollider)slotCollider.enabled=false;
+        var slotRenderer=slot.GetComponent<Renderer>();if(templeKeyMaterial)slotRenderer.sharedMaterial=templeKeyMaterial;
+        var dark=new MaterialPropertyBlock();dark.SetColor("_BaseColor",new Color(.025f,.02f,.012f));dark.SetColor("_Color",new Color(.025f,.02f,.012f));slotRenderer.SetPropertyBlock(dark);
     }
     void OpenEntrance() { if(seal)seal.SetActive(false);if(entrance)entrance.OpenForMission(); }
     static float Horizontal(Vector3 a,Vector3 b){a.y=0;b.y=0;return Vector3.Distance(a,b);}
@@ -481,28 +649,356 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     void BuildShrine()
     {
-        shrine=new GameObject("Trial of three spirits shrine");shrine.transform.position=ShrinePosition;
-        MakeCube("Ancient tablet",new Vector3(0,.7f,2f),new Vector3(2f,1.4f,.25f),shrine.transform,new Color(.31f,.28f,.22f));
-        // Keep the third clue on the temple bank, clear of the encircling river.
-        var positions = new Vector3[] {new Vector3(-3.7f,.5f,-3.5f),new Vector3(3.7f,.5f,-3.5f),new Vector3(-4.8f,.5f,-1.2f)};
+        shrine=new GameObject("Ancient broken bridge shrine");shrine.transform.position=ShrinePosition;
+        var wheelsRoot = new GameObject("Bridge control wheels"); wheelsRoot.transform.SetParent(shrine.transform,false);
         for(int i=0;i<3;i++)
         {
-            var clue=MakeStone("Carved clue " + (i+1),positions[i],new Vector3(.7f,.5f,.7f)); clueStones[i]=clue.transform;
-            var mark=MakeCube("Carving marker",new Vector3(0,1.1f,0),new Vector3(.14f,.35f,.14f),clue.transform,new Color(.9f,.65f,.15f));
-            mark.GetComponent<Collider>().enabled=false;
+            Vector3 p = new Vector3((i-1)*3f, .75f, 0f);
+            var stand = MakeCube("Wheel stand " + (i+1),p,new Vector3(.65f,1.5f,.65f),wheelsRoot.transform,new Color(.28f,.25f,.20f));
+            var wheel = GameObject.CreatePrimitive(PrimitiveType.Cylinder); wheel.name="Stone wheel " + (i+1);
+            wheel.transform.SetParent(wheelsRoot.transform,false);wheel.transform.localPosition=p+Vector3.up*.8f;
+            wheel.transform.localRotation=Quaternion.Euler(90f,0f,0f);wheel.transform.localScale=new Vector3(.95f,.12f,.95f);
+            if (statues[0] && statues[0].sharedMaterial) wheel.GetComponent<Renderer>().sharedMaterial=statues[0].sharedMaterial;
+            bridgeWheels[i]=wheel.transform;
+            for(int spoke=0;spoke<4;spoke++)
+            {
+                var bar=MakeCube("Wheel spoke",new Vector3(0,1.08f,0),new Vector3(.09f,.18f,.80f),wheel.transform,new Color(.72f,.53f,.25f));
+                bar.transform.localRotation=Quaternion.Euler(0f,spoke*45f,0f);
+                bar.GetComponent<Collider>().enabled=false;
+            }
+            var text=new GameObject("Wheel symbol");text.transform.SetParent(wheelsRoot.transform,false);text.transform.localPosition=p+new Vector3(0,1.48f,.27f);var tm=text.AddComponent<TextMesh>();tm.text=BridgeSymbols[i];tm.anchor=TextAnchor.MiddleCenter;tm.alignment=TextAlignment.Center;tm.characterSize=.025f;tm.fontSize=48;tm.color=new Color(1f,.86f,.45f);bridgeWheelLabels[i]=text.transform;
         }
-        for(int i=0;i<3;i++)
+        for(int i=0;i<bridgeDecks.Length;i++)
         {
-            var stone=MakeStone("Spirit stone "+(i+1),new Vector3((i-1)*1.8f,.5f,0),new Vector3(1.2f,.5f,1.2f));dials[i]=stone.transform;
-            var text=new GameObject("Symbol label");text.transform.SetParent(stone.transform,false);text.transform.localPosition=new Vector3(0,.6f,0);text.transform.localRotation=Quaternion.Euler(90,0,0);var tm=text.AddComponent<TextMesh>();tm.anchor=TextAnchor.MiddleCenter;tm.alignment=TextAlignment.Center;tm.characterSize=.028f;tm.fontSize=48;tm.color=new Color(.9f,.8f,.38f);labels[i]=tm;
+            // Overlapping round tops keep the restored zigzag route walkable.
+            var deck=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            deck.name="Rising round bridge stone "+(i+1);deck.transform.SetParent(shrine.transform,false);
+            deck.transform.localPosition=new Vector3((i%2==0?-.65f:.65f),-2f,-5.6f-i*3f);
+            deck.transform.localScale=new Vector3(4f,.3f,4f);ApplyBridgeStone(deck);
+            var primitiveCollider=deck.GetComponent<Collider>();if(primitiveCollider){primitiveCollider.enabled=false;Destroy(primitiveCollider);}
+            var collider=deck.AddComponent<MeshCollider>();collider.sharedMesh=deck.GetComponent<MeshFilter>().sharedMesh;collider.convex=true;
+            bridgeDecks[i]=deck.transform;
         }
-        relic=new GameObject("Ancient blade reliquary"); relic.transform.SetParent(shrine.transform,false); relic.transform.localPosition=new Vector3(0,0,-2f);
-        MakeCube("Stone plinth",new Vector3(0,.4f,0),new Vector3(.8f,.8f,.8f),relic.transform,new Color(.24f,.28f,.23f));
-        MakeCube("Ancient blade",new Vector3(0,1.35f,0),new Vector3(.1f,1f,.06f),relic.transform,new Color(.2f,.9f,.4f));
-        MakeCube("Ancient blade grip",new Vector3(0,.86f,0),new Vector3(.14f,.28f,.12f),relic.transform,new Color(.15f,.12f,.09f));
-        MakeCube("Ancient blade guard",new Vector3(0,1.03f,0),new Vector3(.42f,.07f,.12f),relic.transform,new Color(.65f,.55f,.25f));
+        ApplyBridgeStone(MakeCube("Blade shrine island",new Vector3(0,.2f,-24f),new Vector3(5f,.65f,4f),shrine.transform,new Color(.33f,.31f,.27f)));
+        relic=new GameObject("Ancient blade reliquary"); relic.transform.SetParent(shrine.transform,false); relic.transform.localPosition=new Vector3(0,.55f,-24f);
+        BuildAncientSwordStone(relic.transform);
+        relicBlade=new GameObject("Sword in stone").transform; relicBlade.SetParent(relic.transform,false);
+        BuildRelicSword();
         relic.SetActive(false);
-        RefreshDials();
+    }
+    void BuildRelicSword()
+    {
+        Transform blade=null;
+        if(hero)foreach(var part in hero.GetComponentsInChildren<Transform>(true))
+            if(part.name=="Katana Blade" && part.parent){blade=part;break;}
+        if(!blade){Debug.LogWarning("Ancient sword: hero katana model was not found.");return;}
+        var model=Instantiate(blade.parent.gameObject,relicBlade,false);
+        model.name="Ancient sword model";model.SetActive(true);
+        model.transform.localPosition=new Vector3(0,1.25f,0);
+        model.transform.localRotation=Quaternion.Euler(0,0,180f);
+        model.transform.localScale=Vector3.one*1.5f;
+        foreach(var part in model.GetComponentsInChildren<Transform>(true)) {
+            if(part.name=="Katana Handle")relicHandle=part;
+            else if(part.name=="Katana Palm Socket" || (!relicPalmSocket && part.name=="Katana Grip"))relicPalmSocket=part;
+        }
+    }
+    // A fractured relic stone with shallow geometric carvings, rather than a plain cube.
+    // The original-sized invisible collision volume preserves the sword interaction position.
+    void BuildAncientSwordStone(Transform parent)
+    {
+        var collision=MakeCube("Relic stone collision",new Vector3(0,.4f,0),new Vector3(.8f,.8f,.8f),parent,Color.white);
+        collision.GetComponent<Renderer>().enabled=false;
+        const int sides=12;
+        float[] heights={.02f,.16f,.43f,.65f,.79f};
+        float[] widths={.40f,.48f,.46f,.40f,.32f};
+        var points=new Vector3[sides*heights.Length+2];var uv=new Vector2[points.Length];
+        var triangles=new System.Collections.Generic.List<int>();
+        for(int row=0;row<heights.Length;row++)for(int i=0;i<sides;i++)
+        {
+            float a=i*Mathf.PI*2f/sides;
+            float chip=1f+.065f*Mathf.Sin(i*2.31f+row*1.77f)+.035f*Mathf.Cos(i*3.9f-row);
+            float y=heights[row]+(row==0||row==heights.Length-1 ? 0f : .018f*Mathf.Sin(i*2.1f+row));
+            points[row*sides+i]=new Vector3(Mathf.Cos(a)*widths[row]*chip,y,Mathf.Sin(a)*widths[row]*chip);
+            uv[row*sides+i]=new Vector2((float)i/sides,heights[row]*1.4f);
+            if(row<heights.Length-1)
+            {
+                int n=(i+1)%sides,v=row*sides+i,w=row*sides+n;
+                triangles.Add(v);triangles.Add(v+sides);triangles.Add(w);
+                triangles.Add(w);triangles.Add(v+sides);triangles.Add(w+sides);
+            }
+        }
+        int bottom=points.Length-2,top=points.Length-1;points[bottom]=new Vector3(0,.02f,0);points[top]=new Vector3(0,.79f,0);
+        for(int i=0;i<sides;i++)
+        {
+            int n=(i+1)%sides,v=(heights.Length-1)*sides;
+            triangles.Add(bottom);triangles.Add(i);triangles.Add(n);
+            triangles.Add(top);triangles.Add(v+n);triangles.Add(v+i);
+        }
+        relicStoneMesh=new Mesh{name="Weathered ancient sword stone"};relicStoneMesh.vertices=points;relicStoneMesh.uv=uv;
+        relicStoneMesh.triangles=triangles.ToArray();relicStoneMesh.RecalculateNormals();relicStoneMesh.RecalculateBounds();
+        var rock=new GameObject("Weathered carved sword stone");rock.transform.SetParent(parent,false);
+        rock.AddComponent<MeshFilter>().sharedMesh=relicStoneMesh;var rockRenderer=rock.AddComponent<MeshRenderer>();
+        if(statues[0] && statues[0].sharedMaterial)rockRenderer.sharedMaterial=statues[0].sharedMaterial;
+        else { var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");if(shader)rockRenderer.material=new Material(shader){color=new Color(.34f,.33f,.28f)}; }
+        // Broken seams and small geometric symbols resemble shallow ancient chisel marks.
+        Color shadow=new Color(.105f,.115f,.095f), patina=new Color(.38f,.34f,.21f);
+        for(int face=0;face<8;face++)
+        {
+            float angle=face*Mathf.PI*2f/8f+.12f;Vector3 normal=new Vector3(Mathf.Sin(angle),0,Mathf.Cos(angle));
+            Quaternion facing=Quaternion.LookRotation(normal,Vector3.up);
+            Vector3 center=normal*.446f+Vector3.up*.39f;
+            AddStoneMark(parent,"Carved symbol stem",center,new Vector3(.018f,.15f,.012f),facing,patina);
+            AddStoneMark(parent,"Carved symbol branch",center+facing*new Vector3(.034f,.025f,.002f),new Vector3(.016f,.09f,.012f),facing*Quaternion.Euler(0,0,48),patina);
+            AddStoneMark(parent,"Carved symbol notch",center+facing*new Vector3(-.027f,-.025f,.002f),new Vector3(.013f,.065f,.012f),facing*Quaternion.Euler(0,0,-48),shadow);
+        }
+        for(int i=0;i<12;i++)
+        {
+            float angle=i*Mathf.PI*2f/12f;Vector3 n=new Vector3(Mathf.Sin(angle),0,Mathf.Cos(angle));
+            var mark=MakeCube("Worn crown engraving",n*.22f+Vector3.up*.797f,new Vector3(.018f,.008f,.055f),parent,patina);
+            mark.transform.localRotation=Quaternion.Euler(0,angle*Mathf.Rad2Deg,0);mark.GetComponent<Collider>().enabled=false;
+        }
+        for(int i=0;i<5;i++)
+        {
+            float angle=i*Mathf.PI*2f/5f+.3f;Vector3 n=new Vector3(Mathf.Sin(angle),0,Mathf.Cos(angle));
+            var crack=MakeCube("Fracture in stone crown",n*.135f+Vector3.up*.798f,new Vector3(.012f,.008f,.20f),parent,shadow);
+            crack.transform.localRotation=Quaternion.Euler(0,angle*Mathf.Rad2Deg+12f,0);crack.GetComponent<Collider>().enabled=false;
+        }
+    }
+    static void AddStoneMark(Transform parent,string name,Vector3 position,Vector3 size,Quaternion rotation,Color color)
+    {
+        var mark=MakeCube(name,position,size,parent,color);mark.transform.localRotation=rotation;mark.GetComponent<Collider>().enabled=false;
+    }
+    void ApplyBridgeStone(GameObject block)
+    {
+        if(!statues[0] || !statues[0].sharedMaterial) return;
+        var renderer=block.GetComponent<Renderer>();
+        renderer.sharedMaterial=statues[0].sharedMaterial;
+        renderer.SetPropertyBlock(null);
+    }
+    void ResetBridge()
+    {
+        bridgeStep=0; bridgeDeadline=0f;
+        Array.Clear(bridgeStonePassed,0,bridgeStonePassed.Length);
+        currentBridgeStone=-1;
+        for(int i=0;i<bridgeWheels.Length;i++) if(bridgeWheels[i]) bridgeWheels[i].localRotation=Quaternion.Euler(90f,0f,0f);
+    }
+    System.Collections.IEnumerator TurnBridgeWheel(int index)
+    {
+        wheelTurning=true;activeWheel=bridgeWheels[index];wheelReachWeight=0f;
+        hero.UiInputBlocked=true;
+        var motor=hero.GetComponent<CharacterController>();
+        var cameraFollow=hero.view ? hero.view.GetComponent<AadthiFollowCamera>() : null;
+        if(!cameraFollow && Camera.main) cameraFollow=Camera.main.GetComponent<AadthiFollowCamera>();
+        Quaternion start=activeWheel.localRotation;
+        Vector3 fromWheel=Vector3.ProjectOnPlane(hero.transform.position-activeWheel.position,Vector3.up);
+        if(fromWheel.sqrMagnitude<.01f) fromWheel=Vector3.forward;
+        Vector3 target=activeWheel.position+fromWheel.normalized*.92f;
+        try
+        {
+            float elapsed=0f;
+            while(elapsed<1.8f)
+            {
+                if(!hero || hero.IsDead || !activeWheel || !motor || !motor.enabled) yield break;
+                elapsed+=Time.deltaTime;
+                float reach=Mathf.SmoothStep(0f,1f,Mathf.Clamp01(elapsed/.30f));
+                wheelReachWeight=reach*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.55f,1.8f,elapsed)));
+                Vector3 step=Vector3.ProjectOnPlane(target-hero.transform.position,Vector3.up);
+                if(elapsed<.45f && step.sqrMagnitude>.001f) motor.Move(Vector3.ClampMagnitude(step,Time.deltaTime*2.2f));
+                Vector3 face=Vector3.ProjectOnPlane(activeWheel.position-hero.transform.position,Vector3.up);
+                if(face.sqrMagnitude>.001f) hero.transform.rotation=Quaternion.RotateTowards(hero.transform.rotation,Quaternion.LookRotation(face),540f*Time.deltaTime);
+                if(cameraFollow) cameraFollow.FaceInteraction(face);
+                float spin=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.25f,1.55f,elapsed));
+                activeWheel.localRotation=start*Quaternion.AngleAxis(270f*spin,Vector3.up);
+                yield return null;
+            }
+            if(bridgeStep>0 && Time.time>=bridgeDeadline) { ResetBridge(); Notify("Time ran out. Turn the wheels again to raise the bridge.",4); yield break; }
+            if(index!=BridgeOrder[bridgeStep]) { ResetBridge(); Notify("The wheels reset. Read the ancient clue with C and try again.",4); yield break; }
+            if(bridgeStep==0) bridgeDeadline=Time.time+BridgeTime;
+            bridgeStep++;
+            Notify(bridgeStep<3 ? "The "+BridgeSymbols[index]+" stone answers. Follow the clue." : "The bridge is rising! Cross before time runs out.",4);
+        }
+        finally
+        {
+            wheelReachWeight=0f;activeWheel=null;wheelTurning=false;
+            if(hero && !hero.IsDead) hero.UiInputBlocked=false;
+        }
+    }
+    System.Collections.IEnumerator ClaimAncientBlade()
+    {
+        bladeClaiming=true;bladeReachWeight=0f;bladeEffort=0f;hero.UiInputBlocked=true;
+        var motor=hero.GetComponent<CharacterController>();
+        var cameraFollow=hero.view ? hero.view.GetComponent<AadthiFollowCamera>() : null;
+        if(!cameraFollow && Camera.main)cameraFollow=Camera.main.GetComponent<AadthiFollowCamera>();
+        Vector3 originalPosition=relicBlade.localPosition;Quaternion originalRotation=relicBlade.localRotation;
+        Vector3 outward=Vector3.ProjectOnPlane(hero.transform.position-relic.transform.position,Vector3.up);
+        if(outward.sqrMagnitude<.01f)outward=-hero.transform.forward;
+        Vector3 target=relic.transform.position+outward.normalized*.73f;
+        bool completed=false;
+        try
+        {
+            float elapsed=0f;
+            const float duration=4.3f;
+            while(elapsed<duration)
+            {
+                if(!hero || hero.IsDead || !relicBlade || !motor || !motor.enabled)yield break;
+                elapsed+=Time.deltaTime;
+                Vector3 step=Vector3.ProjectOnPlane(target-hero.transform.position,Vector3.up);
+                if(elapsed<.65f && step.sqrMagnitude>.0004f)motor.Move(Vector3.ClampMagnitude(step,Time.deltaTime*1.6f));
+                Vector3 face=Vector3.ProjectOnPlane(relic.transform.position-hero.transform.position,Vector3.up);
+                if(face.sqrMagnitude>.001f)hero.transform.rotation=Quaternion.RotateTowards(hero.transform.rotation,Quaternion.LookRotation(face),420f*Time.deltaTime);
+                if(cameraFollow)cameraFollow.FaceInteraction(Quaternion.Euler(0f,58f,0f)*face);
+                float reach=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.20f,.85f,elapsed));
+                float release=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(3.95f,duration,elapsed));
+                bladeReachWeight=reach*(1f-release);
+                float strain=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.7f,1.1f,elapsed))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(3.35f,3.85f,elapsed)));
+                bladeEffort=strain*(.65f+.35f*Mathf.Pow(Mathf.Sin(elapsed*4.2f),2f));
+                float pull=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2.55f,3.65f,elapsed));
+                float shake=Mathf.Sin(elapsed*16f)*.012f*strain;
+                relicBlade.localPosition=originalPosition+new Vector3(shake,.43f*pull,0f);
+                relicBlade.localRotation=originalRotation*Quaternion.Euler(0f,0f,7f*pull+Mathf.Sin(elapsed*13f)*2f*strain);
+                yield return null;
+            }
+            if(hero && !hero.IsDead && progress.Current==TempleGuardianProgress.Objective.ClaimBlade && progress.ClaimBlade())
+            {
+                SetAncientWeapon(true);
+                bool equipped=hero.EquipClaimedKatana();
+                relicBlade.gameObject.SetActive(false);completed=true;
+                Notify(equipped ? "ANCIENT BLADE CLAIMED. Return to the temple; V switches blades." : "ANCIENT BLADE CLAIMED. Press E to draw it; V switches blades.",9);
+            }
+        }
+        finally
+        {
+            bladeReachWeight=0f;bladeEffort=0f;bladeClaiming=false;
+            if(!completed && relicBlade){relicBlade.localPosition=originalPosition;relicBlade.localRotation=originalRotation;}
+            if(hero && !hero.IsDead)hero.UiInputBlocked=false;
+        }
+    }
+    void LateUpdate()
+    {
+        var camera=Camera.main;
+        if(keyTurning && keyCamera && hero && !hero.IsDead)
+        {
+            keyCameraBlend=Mathf.MoveTowards(keyCameraBlend,1f,Time.deltaTime*2.8f);
+            float blend=Mathf.SmoothStep(0f,1f,keyCameraBlend);
+            Vector3 focus=templeKey?templeKey.transform.position+Vector3.up*.08f:hero.transform.position+hero.transform.forward*.45f+Vector3.up*1.30f;
+            Vector3 sideView=hero.transform.position+hero.transform.right*1.9f-hero.transform.forward*.50f+Vector3.up*1.55f;
+            keyCamera.transform.position=Vector3.Lerp(keyCameraStart,sideView,blend);
+            Vector3 direction=focus-keyCamera.transform.position;
+            if(direction.sqrMagnitude>.001f)keyCamera.transform.rotation=Quaternion.Slerp(keyCameraStartRotation,Quaternion.LookRotation(direction,Vector3.up),blend);
+        }
+        if(camera) foreach(var label in bridgeWheelLabels) if(label)
+        {
+            Vector3 direction=label.position-camera.transform.position;
+            direction.y=0f;
+            if(direction.sqrMagnitude>.001f) label.rotation=Quaternion.LookRotation(direction,Vector3.up);
+        }
+        if(bladeClaiming && hero && !hero.IsDead && relicBlade && bladeReachWeight>0f && hero.animator && hero.animator.isHuman)
+        {
+            var chest=hero.animator.GetBoneTransform(HumanBodyBones.Chest);
+            if(chest)chest.localRotation=chest.localRotation*Quaternion.Euler((7f+15f*bladeEffort)*bladeReachWeight,0f,Mathf.Sin(Time.time*8f)*2f*bladeEffort);
+            var hips=hero.animator.GetBoneTransform(HumanBodyBones.Hips);
+            if(hips)hips.localRotation=hips.localRotation*Quaternion.Euler(-8f*bladeEffort,0f,0f);
+            // Follow the actual cloned handle while it shakes and rises; the hand
+            // bone itself is behind the palm, so account for its grip offset.
+            Vector3 grip=relicPalmSocket ? relicPalmSocket.position : relicHandle ? relicHandle.position : relicBlade.TransformPoint(new Vector3(0,1.39f,0));
+            Vector3 axis=relicPalmSocket ? relicPalmSocket.up.normalized : relicHandle ? relicHandle.up.normalized : relicBlade.up;
+            var handGrip=hero.animator.GetComponent<AadthiKatanaGrip>();
+            if(!handGrip)handGrip=hero.animator.gameObject.AddComponent<AadthiKatanaGrip>();
+            var right=hero.animator.GetBoneTransform(HumanBodyBones.RightHand);
+            if(handGrip.Bind(hero.animator) && right) {
+                right.rotation=Quaternion.Slerp(right.rotation,Quaternion.FromToRotation(handGrip.Axis,axis)*right.rotation,bladeReachWeight);
+                for(int pass=0;pass<3;pass++)
+                    AimArm(HumanBodyBones.RightUpperArm,HumanBodyBones.RightLowerArm,HumanBodyBones.RightHand,grip-(handGrip.Center-right.position),bladeReachWeight);
+                handGrip.Apply(bladeReachWeight);
+            }
+            var left=hero.animator.GetBoneTransform(HumanBodyBones.LeftHand);
+            var leftMiddle=hero.animator.GetBoneTransform(HumanBodyBones.LeftMiddleProximal);
+            if(left) {
+                Vector3 leftGrip=grip-axis*.095f;
+                for(int pass=0;pass<3;pass++) {
+                    Vector3 palm=leftMiddle?Vector3.Lerp(left.position,leftMiddle.position,.8f):left.position;
+                    AimArm(HumanBodyBones.LeftUpperArm,HumanBodyBones.LeftLowerArm,HumanBodyBones.LeftHand,leftGrip-(palm-left.position),bladeReachWeight);
+                }
+            }
+            return;
+        }
+        if(keyTurning && keyReachWeight>0f && templeKey && hero && !hero.IsDead && hero.animator && hero.animator.isHuman)
+        {
+            var hand=hero.animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var grip=hero.animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=hero.animator.gameObject.AddComponent<AadthiKatanaGrip>();
+            Vector3 ring=templeKey.transform.TransformPoint(new Vector3(0f,.16f,0f));
+            if(hand && grip.Bind(hero.animator))
+            {
+                for(int pass=0;pass<3;pass++)AimArm(HumanBodyBones.RightUpperArm,HumanBodyBones.RightLowerArm,HumanBodyBones.RightHand,ring-(grip.Center-hand.position),keyReachWeight);
+                grip.Apply(keyReachWeight);
+            }
+            return;
+        }
+        if(!wheelTurning || !hero || hero.IsDead || !activeWheel || wheelReachWeight<=0f || !hero.animator || !hero.animator.isHuman) return;
+        float side=Vector3.Dot(hero.transform.position-activeWheel.position,activeWheel.up)>=0f?1f:-1f;
+        Vector3 surface=activeWheel.position+activeWheel.up*(side*.15f);
+        AimArm(HumanBodyBones.LeftUpperArm,HumanBodyBones.LeftLowerArm,HumanBodyBones.LeftHand,surface-activeWheel.right*.39f,wheelReachWeight);
+        AimArm(HumanBodyBones.RightUpperArm,HumanBodyBones.RightLowerArm,HumanBodyBones.RightHand,surface+activeWheel.right*.39f,wheelReachWeight);
+    }
+    void AimArm(HumanBodyBones upperBone,HumanBodyBones lowerBone,HumanBodyBones handBone,Vector3 target,float weight)
+    {
+        var a=hero.animator;var upper=a.GetBoneTransform(upperBone);var lower=a.GetBoneTransform(lowerBone);var hand=a.GetBoneTransform(handBone);
+        if(!upper || !lower || !hand) return;
+        Vector3 shoulder=upper.position,to=target-shoulder;
+        float l1=Vector3.Distance(shoulder,lower.position),l2=Vector3.Distance(lower.position,hand.position);
+        if(to.sqrMagnitude<.0001f || l1<.001f || l2<.001f) return;
+        float d=Mathf.Clamp(to.magnitude,.001f,Mathf.Max(.001f,l1+l2-.01f));Vector3 dir=to.normalized;
+        float along=(l1*l1-l2*l2+d*d)/(2f*d);float bend=Mathf.Sqrt(Mathf.Max(0f,l1*l1-along*along));
+        float sign=upperBone==HumanBodyBones.LeftUpperArm?-1f:1f;
+        Vector3 hint=Vector3.ProjectOnPlane(-hero.transform.up*.6f+hero.transform.right*sign*.55f,dir).normalized;
+        if(hint.sqrMagnitude<.001f)hint=Vector3.ProjectOnPlane(hero.transform.forward,dir).normalized;
+        Vector3 elbow=shoulder+dir*along+hint*bend;
+        Vector3 current=lower.position-shoulder;
+        if(current.sqrMagnitude>.0001f) upper.rotation=Quaternion.Slerp(upper.rotation,Quaternion.FromToRotation(current,elbow-shoulder)*upper.rotation,weight);
+        current=hand.position-lower.position;
+        if(current.sqrMagnitude>.0001f) lower.rotation=Quaternion.Slerp(lower.rotation,Quaternion.FromToRotation(current,shoulder+dir*d-lower.position)*lower.rotation,weight);
+    }
+    void UpdateBridge()
+    {
+        if (!bridgeLocked && bridgeStep > 0 && Time.time >= bridgeDeadline)
+        { ResetBridge(); Notify("Time ran out. Turn the wheels again to raise the bridge.",4); }
+        Vector3 pos=hero.transform.position;
+        int touched=-1;float nearest=1.8f;
+        var controller=hero.GetComponent<CharacterController>();
+        bool supported=controller && controller.enabled && (controller.isGrounded || hero.HasGroundSupport);
+        if(!progress.BladeClaimed && supported)
+        {
+            for(int i=0;i<bridgeDecks.Length;i++)
+            {
+                var deck=bridgeDecks[i];if(!deck || bridgeStonePassed[i] || (!bridgeLocked && bridgeStep<=i/2))continue;
+                float top=deck.position.y+.3f;
+                if(deck.position.y<.4f || Mathf.Abs(pos.y-top)>.35f)continue;
+                float distance=Horizontal(pos,deck.position);
+                if(distance<nearest){nearest=distance;touched=i;}
+            }
+            // Each stone drops only after the next one is safely under the hero.
+            if(touched>=0 && touched==currentBridgeStone+1)
+            {
+                if(currentBridgeStone>=0)bridgeStonePassed[currentBridgeStone]=true;
+                currentBridgeStone=touched;
+            }
+            // The island is the final safe step: only then sink the last stone.
+            if(currentBridgeStone==bridgeDecks.Length-1 && Mathf.Abs(pos.x-BridgeX)<2.1f && pos.z<=167.8f && pos.z>=164f)
+                bridgeStonePassed[currentBridgeStone]=true;
+        }
+        for(int i=0;i<bridgeDecks.Length;i++)
+        {
+            if(!bridgeDecks[i]) continue;
+            bool raised=(bridgeLocked || bridgeStep>i/2) && (!bridgeStonePassed[i] || progress.BladeClaimed);
+            var p=bridgeDecks[i].localPosition;
+            p.y=Mathf.MoveTowards(p.y,raised ? BridgeDeckY-ShrinePosition.y : -2f,Time.deltaTime*1.8f);
+            bridgeDecks[i].localPosition=p;
+        }
+        if(!bridgeLocked && bridgeStep==3 && Mathf.Abs(pos.x-BridgeX)<2.1f && pos.z<=168.5f && pos.z>=164f && pos.y>.55f)
+        {
+            bridgeLocked=true;
+            if(progress.CompleteTrial()){relic.SetActive(true);Notify("Claim the ancient blade with F to restore the bridge!",8);}
+        }
     }
     GameObject MakeStone(string name, Vector3 position, Vector3 scale)
     {
@@ -536,20 +1032,140 @@ public sealed class TempleGuardianMission : MonoBehaviour
         {
             case TempleGuardianProgress.Objective.InvestigateEntrance: objective="INVESTIGATE THE TEMPLE";break;
             case TempleGuardianProgress.Objective.DiscoverShrine: objective="FIND SHRINE OUTSIDE SOUTH GATE";break;
-            case TempleGuardianProgress.Objective.SolveTrial: objective="SOLVE THE THREE SPIRITS TRIAL";break;
+            case TempleGuardianProgress.Objective.SolveTrial: objective="RAISE AND CROSS THE BROKEN BRIDGE";break;
             case TempleGuardianProgress.Objective.ClaimBlade: objective="CLAIM THE ANCIENT BLADE";break;
             case TempleGuardianProgress.Objective.ReturnToTemple: objective="RETURN TO THE TEMPLE";break;
             case TempleGuardianProgress.Objective.DefeatGuardians: objective="DEFEAT BOTH GUARDIANS";break;
+            case TempleGuardianProgress.Objective.FindTempleKey: objective="FIND THE TEMPLE KEY";break;
+            case TempleGuardianProgress.Objective.UnlockTempleDoor: objective="USE THE KEY AT THE DOOR";break;
             case TempleGuardianProgress.Objective.EnterTemple: objective="ENTER THE TEMPLE";break;
             default: objective="TEMPLE REACHED";break;
         }
         if(progress.BladeClaimed) GUI.Box(new Rect(Screen.width-235,140,210,30), specialEquipped ? "V: ANCIENT BLADE" : "V: NORMAL KATANA");
         GUI.Box(new Rect(Screen.width-380,90,355,45),objective);
-        if(progress.Current==TempleGuardianProgress.Objective.SolveTrial && Horizontal(hero.transform.position,ShrinePosition)<7f)
-            GUI.Box(new Rect(Screen.width*.5f-250,Screen.height-100,500,35),"F: Read glowing carvings / activate spirit stones ("+cluesFound+"/3)");
-        if(progress.Current==TempleGuardianProgress.Objective.ClaimBlade && relic && Horizontal(hero.transform.position,relic.transform.position)<3f)
+        if(progress.Current==TempleGuardianProgress.Objective.SolveTrial && Horizontal(hero.transform.position,ShrinePosition)<32f)
+        {
+            var inventory=hero.GetComponent<AadthiMedkit>();
+            string hint=!inventory || !inventory.HasBridgeClue ? "CLAIM THE ANCIENT CLUE FROM THE SKELETONS' MEDKITS FIRST" :
+                bridgeStep==0 ? "FACE WHEEL FROM FRONT   •   F: TURN   •   C: READ CLUE" :
+                "TIME " + Mathf.CeilToInt(Mathf.Max(0f,bridgeDeadline-Time.time)) + "s" + (bridgeStep==3 ? "   •   CROSS THE BRIDGE" : "   •   FACE WHEEL   •   F: TURN   •   C: READ CLUE");
+            GUI.Box(new Rect(Screen.width*.5f-250,Screen.height-100,500,35),hint);
+        }
+        if(!bladeClaiming && progress.Current==TempleGuardianProgress.Objective.ClaimBlade && relic && Horizontal(hero.transform.position,relic.transform.position)<3f)
             GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"F: Claim ancient blade");
+        if(progress.Current==TempleGuardianProgress.Objective.FindTempleKey && templeKey && Horizontal(hero.transform.position,templeKey.transform.position)<2.6f)
+            GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"F: PICK UP TEMPLE KEY");
+        if(progress.Current==TempleGuardianProgress.Objective.UnlockTempleDoor && !keyTurning && entrance && entrance.CanInteract())
+            GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"K: UNLOCK TEMPLE DOOR");
         if(progress.Current==TempleGuardianProgress.Objective.DefeatGuardians)
             GUI.Box(new Rect(Screen.width*.5f-190,100,380,38),"GUARDIANS     "+health[0]+" / "+GuardianMaxHealth+"     |     "+health[1]+" / "+GuardianMaxHealth);
+    }
+}
+// A short, reversible memory of the hall before its stonework fell into ruin.
+public sealed class TemplePastVision : MonoBehaviour
+{
+    const float Duration=12f, MovementLockSeconds=5f;
+    AadthiHeroMovement hero;AadthiFollowCamera follow;Camera view;AadthiTempleRuinAtmosphere atmosphere;
+    Vector3 cameraPosition;Quaternion cameraRotation;bool followWasEnabled,heroWasBlocked,started;
+    UnityEngine.Rendering.AmbientMode ambientMode;Color ambient,sky,equator,ground;float ambientIntensity;
+    Material fabric,gold;AudioClip rustle;AudioSource sound;float began,lookYaw,lookPitch;
+    Vector3 playerStart;Transform head;Renderer[] heroRenderers;bool[] rendererWasEnabled;bool movementRestored;
+    CursorLockMode originalCursorLock;bool originalCursorVisible;
+    public static void Begin(AadthiHeroMovement player,Transform entrance)
+    {
+        if(!player || !entrance || !Camera.main)return;
+        var go=new GameObject("Temple memory vision");var vision=go.AddComponent<TemplePastVision>();vision.Initialize(player,entrance);
+    }
+    void Initialize(AadthiHeroMovement player,Transform entrance)
+    {
+        hero=player;view=Camera.main;follow=view.GetComponent<AadthiFollowCamera>();atmosphere=FindAnyObjectByType<AadthiTempleRuinAtmosphere>();
+        heroWasBlocked=hero.UiInputBlocked;hero.UiInputBlocked=true;
+        cameraPosition=view.transform.position;cameraRotation=view.transform.rotation;playerStart=hero.transform.position;
+        originalCursorLock=Cursor.lockState;originalCursorVisible=Cursor.visible;
+        if(follow){followWasEnabled=follow.enabled;follow.enabled=false;}
+        // The camera sits at the hero's eyes; hide only this hero's own renderers.
+        heroRenderers=hero.GetComponentsInChildren<Renderer>(true);rendererWasEnabled=new bool[heroRenderers.Length];
+        for(int i=0;i<heroRenderers.Length;i++){rendererWasEnabled[i]=heroRenderers[i].enabled;heroRenderers[i].enabled=false;}
+        if(hero.animator && hero.animator.isHuman)head=hero.animator.GetBoneTransform(HumanBodyBones.Head);
+        lookYaw=entrance.eulerAngles.y;lookPitch=0f;
+        ambientMode=RenderSettings.ambientMode;ambient=RenderSettings.ambientLight;sky=RenderSettings.ambientSkyColor;equator=RenderSettings.ambientEquatorColor;ground=RenderSettings.ambientGroundColor;ambientIntensity=RenderSettings.ambientIntensity;
+        if(atmosphere)atmosphere.SetPastVision(true);
+        RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;RenderSettings.ambientLight=new Color(.68f,.56f,.41f);RenderSettings.ambientIntensity=1f;
+        view.transform.position=EyePosition();view.transform.rotation=Quaternion.Euler(lookPitch,lookYaw,0f);
+        BuildCeremonialDetails();PlayRustle();began=Time.unscaledTime;started=true;
+    }
+    void BuildCeremonialDetails()
+    {
+        var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");if(!shader)return;
+        fabric=new Material(shader){color=new Color(.42f,.075f,.035f)};gold=new Material(shader){color=new Color(.72f,.48f,.15f)};
+        if(fabric.HasProperty("_Smoothness"))fabric.SetFloat("_Smoothness",.1f);
+        if(gold.HasProperty("_Metallic"))gold.SetFloat("_Metallic",.55f);
+        for(int row=0;row<3;row++)for(int side=-1;side<=1;side+=2)
+        {
+            var banner=GameObject.CreatePrimitive(PrimitiveType.Cube);banner.name="Ancient ceremonial banner";banner.transform.SetParent(transform,false);
+            banner.transform.position=new Vector3(-260f+side*6.3f,8.6f,295f+row*13f);banner.transform.localScale=new Vector3(1.25f,3.3f,.08f);
+            var collider=banner.GetComponent<Collider>();if(collider)collider.enabled=false;banner.GetComponent<Renderer>().sharedMaterial=fabric;
+            var trim=GameObject.CreatePrimitive(PrimitiveType.Cube);trim.name="Banner gold trim";trim.transform.SetParent(banner.transform,false);trim.transform.localPosition=new Vector3(0,-.45f,-.55f);trim.transform.localScale=new Vector3(.94f,.025f,.25f);
+            var trimCollider=trim.GetComponent<Collider>();if(trimCollider)trimCollider.enabled=false;trim.GetComponent<Renderer>().sharedMaterial=gold;
+            if(row<2){var lamp=new GameObject("Memory of temple lamplight");lamp.transform.SetParent(transform,false);lamp.transform.position=new Vector3(-260f+side*5f,5.2f,295f+row*13f);var light=lamp.AddComponent<Light>();light.type=LightType.Point;light.color=new Color(1f,.57f,.23f);light.range=11f;light.intensity=2.5f;light.shadows=LightShadows.None;}
+        }
+    }
+    void PlayRustle()
+    {
+        const int rate=22050;int count=(int)(rate*Duration);var samples=new float[count];var random=new System.Random(1179);float previous=0,filtered=0;
+        for(int i=0;i<count;i++)
+        {
+            float t=(float)i/rate,n=(float)random.NextDouble()*2f-1f;filtered+=.13f*(n-filtered);
+            float flutter=Mathf.Pow(Mathf.Max(0f,Mathf.Sin(t*6.1f)+.45f*Mathf.Sin(t*11.7f)),3f);
+            float envelope=Mathf.Clamp01(t/.4f)*Mathf.Clamp01((Duration-t)/.7f);
+            samples[i]=Mathf.Clamp((filtered-previous)*(.14f+.11f*flutter)*envelope,-.55f,.55f);previous=filtered;
+        }
+        rustle=AudioClip.Create("Temple memory paper and wind",count,1,rate,false);rustle.SetData(samples,0);
+        sound=gameObject.AddComponent<AudioSource>();sound.spatialBlend=0;sound.volume=.7f;sound.clip=rustle;sound.Play();
+    }
+    Vector3 EyePosition()
+    {
+        if(head)return head.position+Vector3.up*.08f+hero.transform.forward*.06f;
+        return hero.transform.position+Vector3.up*(1.7f*Mathf.Abs(hero.transform.lossyScale.y));
+    }
+    void LateUpdate()
+    {
+        if(!started)return;if(!hero || hero.IsDead){Destroy(gameObject);return;}
+        float t=Time.unscaledTime-began;if(t>=Duration){Destroy(gameObject);return;}
+        if(!movementRestored && t>=MovementLockSeconds)
+        {
+            movementRestored=true;hero.UiInputBlocked=heroWasBlocked;
+            if(!heroWasBlocked && originalCursorLock==CursorLockMode.Locked && Application.isFocused){Cursor.lockState=CursorLockMode.Locked;Cursor.visible=false;}
+        }
+        if(movementRestored && !hero.UiInputBlocked && Mouse.current!=null && Cursor.lockState==CursorLockMode.Locked && Application.isFocused)
+        {
+            Vector2 look=Mouse.current.delta.ReadValue();lookYaw+=look.x*.12f;lookPitch=Mathf.Clamp(lookPitch-look.y*.12f,-35f,55f);
+        }
+        if(view)
+        {
+            float breathing=Mathf.Sin(t*1.4f)*.012f;
+            view.transform.position=EyePosition()+Vector3.up*breathing;
+            float memorySway=movementRestored?0f:Mathf.Sin(t*.55f)*1.5f;
+            view.transform.rotation=Quaternion.Euler(lookPitch,lookYaw+memorySway,0f);
+        }
+    }
+    void OnGUI()
+    {
+        if(!started)return;float t=Time.unscaledTime-began;float fade=Mathf.Max(1f-Mathf.Clamp01(t/.5f),Mathf.Clamp01((t-(Duration-.65f))/.65f));
+        var old=GUI.color;GUI.depth=-500;GUI.color=new Color(.03f,.025f,.018f,.88f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);GUI.DrawTexture(new Rect(0,Screen.height*.925f,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);
+        GUI.color=new Color(.72f,.48f,.22f,.10f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
+        GUI.color=new Color(.02f,.015f,.01f,fade);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);GUI.color=old;
+    }
+    void OnDestroy()
+    {
+        if(!started)return;
+        if(atmosphere)atmosphere.SetPastVision(false);
+        RenderSettings.ambientMode=ambientMode;RenderSettings.ambientLight=ambient;RenderSettings.ambientSkyColor=sky;RenderSettings.ambientEquatorColor=equator;RenderSettings.ambientGroundColor=ground;RenderSettings.ambientIntensity=ambientIntensity;
+        if(heroRenderers!=null)for(int i=0;i<heroRenderers.Length;i++)if(heroRenderers[i])heroRenderers[i].enabled=rendererWasEnabled[i];
+        if(view){view.transform.position=cameraPosition+(hero?hero.transform.position-playerStart:Vector3.zero);view.transform.rotation=cameraRotation;}
+        if(follow)follow.enabled=followWasEnabled;
+        if(hero && !hero.IsDead && !movementRestored)hero.UiInputBlocked=heroWasBlocked;
+        if(Application.isFocused && originalCursorLock==CursorLockMode.Locked && !heroWasBlocked){Cursor.lockState=originalCursorLock;Cursor.visible=originalCursorVisible;}
+        if(rustle)Destroy(rustle);if(fabric)Destroy(fabric);if(gold)Destroy(gold);
     }
 }
