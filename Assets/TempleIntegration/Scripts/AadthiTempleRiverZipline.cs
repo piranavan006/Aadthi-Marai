@@ -28,9 +28,10 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     readonly List<Mesh> channelMeshes = new List<Mesh>();
     readonly List<KeyValuePair<MeshFilter, Mesh>> originalFilters = new List<KeyValuePair<MeshFilter, Mesh>>();
     readonly List<KeyValuePair<MeshCollider, Mesh>> originalColliders = new List<KeyValuePair<MeshCollider, Mesh>>();
-    Vector3 lastSafe, previousPosition, mountStart;
-    bool hasSafe, riding, returning;
-    float elapsed, warningUntil;
+    Vector3 mountStart;
+    bool riding, returning, waterDeathStarted, beingSwept;
+    float sweepPose;
+    float elapsed;
     AudioSource zipSource;
     AudioClip zipClip;
     GUIStyle promptStyle;
@@ -53,7 +54,6 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
         CutMountainRiverChannel();
         BuildRiver(); BuildCable(); BuildRiverSound(); BuildZipSound();
         if (hero && !hero.GetComponent<AadthiHeroActionAudio>()) hero.gameObject.AddComponent<AadthiHeroActionAudio>();
-        if (hero && !InRiver(hero.transform.position)) { lastSafe = previousPosition = hero.transform.position; hasSafe = true; }
     }
     void Update()
     {
@@ -78,7 +78,7 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
             {
                 Vector3 destination = returning ? LaunchGround : Landing;
                 hero.EndZipline(destination);
-                riding = false; lastSafe = previousPosition = destination; hasSafe = true;
+                riding = false;
                 if (zipSource) zipSource.Stop();
             }
             return;
@@ -95,6 +95,7 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     }
     void LateUpdate()
     {
+        if(beingSwept && hero && !hero.IsDead)ApplyRiverPose();
         if (!harness) return;
         harness.enabled = riding && hero && !hero.IsDead;
         if (!harness.enabled) return;
@@ -138,27 +139,68 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     }
     void PreventOrdinaryCrossing()
     {
-        if (!controller || !controller.enabled) return;
+        if (!controller || !controller.enabled || waterDeathStarted) return;
         Vector3 current = hero.transform.position;
-        if (!hasSafe)
+        // Raised stones and the blade island sit above this height. A fall from
+        // any bank or bridge remains a real fall until the water is reached.
+        if (!InRiver(current) || current.y > WaterLevel + .22f) return;
+        waterDeathStarted=true;
+        StartCoroutine(SinkAndRestart());
+    }
+    System.Collections.IEnumerator SinkAndRestart()
+    {
+        if(!hero)yield break;
+        var health=hero.GetComponent<JungleHealth>();
+        if(!health || health.IsDefeated)yield break;
+        Vector3 start=hero.transform.position;
+        Quaternion startRotation=hero.transform.rotation;
+        Vector3 current=RiverCurrent(start);
+        // Briefly show the current pulling the hero before the death restart.
+        hero.UiInputBlocked=true;
+        if(controller)controller.enabled=false;
+        if(hero.animator)hero.animator.SetFloat("Speed",0f);
+        beingSwept=true;
+        float elapsedSink=0f;
+        const float sweepSeconds=.45f;
+        while(hero && !hero.IsDead && !health.IsDefeated && elapsedSink<sweepSeconds)
         {
-            if (!InRiver(current)) { lastSafe = previousPosition = current; hasSafe = true; }
-            return;
+            elapsedSink+=Time.unscaledDeltaTime;
+            float u=Mathf.Clamp01(elapsedSink/sweepSeconds);
+            float roll=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.02f,.38f,u));
+            sweepPose=roll;
+            float sink=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.55f,1f,u));
+            float bob=Mathf.Sin(elapsedSink*5.5f)*.07f*(1f-sink);
+            hero.transform.position=start+current*(4.8f*u)+Vector3.up*(bob-.7f*sink);
+            hero.transform.rotation=Quaternion.Slerp(startRotation,Quaternion.LookRotation(current,Vector3.up)*Quaternion.Euler(68f,0f,18f),roll);
+            yield return null;
         }
-        bool crossed = InRiver(current);
-        float distance = Vector2.Distance(new Vector2(previousPosition.x, previousPosition.z), new Vector2(current.x, current.z));
-        int samples = Mathf.Clamp(Mathf.CeilToInt(distance / 3f), 1, 300);
-        for (int i = 1; !crossed && i < samples; i++) crossed = InRiver(Vector3.Lerp(previousPosition, current, (float)i / samples));
-        if (crossed)
-        {
-            // The current returns the player to the last bank; never place them on the water.
-            controller.enabled = false; hero.transform.position = lastSafe; controller.enabled = true;
-            var fall = hero.GetComponent<AadthiFallDamage>(); if (fall) fall.ResetTracking();
-            previousPosition = lastSafe; warningUntil = Time.time + 3f;
-            return;
-        }
-        previousPosition = current;
-        if (controller.isGrounded) lastSafe = current;
+        beingSwept=false;
+        if(hero && !hero.IsDead && health && !health.IsDefeated)health.DamageImpact(health.maximumHealth+1f);
+    }
+    void ApplyRiverPose()
+    {
+        var a=hero.animator;if(!a || !a.isHuman)return;
+        float wave=Mathf.Sin(Time.unscaledTime*7f);
+        void Rotate(HumanBodyBones bone,float x,float z){var t=a.GetBoneTransform(bone);if(t)t.localRotation=t.localRotation*Quaternion.Euler(x*sweepPose,0f,z*sweepPose);}
+        Rotate(HumanBodyBones.LeftUpperArm,-55f+wave*18f,-30f);
+        Rotate(HumanBodyBones.RightUpperArm,-55f-wave*18f,30f);
+        Rotate(HumanBodyBones.LeftLowerArm,-35f-wave*12f,0f);
+        Rotate(HumanBodyBones.RightLowerArm,-35f+wave*12f,0f);
+        Rotate(HumanBodyBones.LeftUpperLeg,12f+wave*12f,0f);
+        Rotate(HumanBodyBones.RightUpperLeg,12f-wave*12f,0f);
+    }
+    static Vector3 RiverCurrent(Vector3 p)
+    {
+        // Follow the closest side of the river ring, including its corners.
+        float south=Mathf.Abs(p.z-(OuterSouth+InnerSouth)*.5f);
+        float north=Mathf.Abs(p.z-(InnerNorth+OuterNorth)*.5f);
+        float west=Mathf.Abs(p.x-(OuterLeft+InnerLeft)*.5f);
+        float east=Mathf.Abs(p.x-(InnerRight+OuterRight)*.5f);
+        float closest=Mathf.Min(south,north,west,east);
+        if(closest==south)return Vector3.left;
+        if(closest==north)return Vector3.right;
+        if(closest==west)return Vector3.forward;
+        return Vector3.back;
     }
     void BuildRiver()
     {
@@ -168,17 +210,18 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
         // URP renders this custom forward water pass correctly in the transparent
         // queue; the shader still writes an opaque color and depth.
         water.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
-        if (water.HasProperty("_BaseColor")) water.SetColor("_BaseColor", new Color(.02f,.12f,.14f,1f));
-        if (water.HasProperty("_ShallowColor")) water.SetColor("_ShallowColor", new Color(.12f,.28f,.27f,1f));
-        if (water.HasProperty("_FoamColor")) water.SetColor("_FoamColor", new Color(.68f,.84f,.77f,1f));
+        if (water.HasProperty("_BaseColor")) water.SetColor("_BaseColor", new Color(.012f,.055f,.067f,1f));
+        if (water.HasProperty("_ShallowColor")) water.SetColor("_ShallowColor", new Color(.055f,.17f,.17f,1f));
+        if (water.HasProperty("_FoamColor")) water.SetColor("_FoamColor", new Color(.42f,.65f,.61f,1f));
         var vertices = new List<Vector3>(); var indices = new List<int>(); var uvs = new List<Vector2>();
         void Strip(float x1,float z1,float x2,float z2)
         {
-            int k=vertices.Count;
-            vertices.Add(new Vector3(x1,WaterLevel,z1)); vertices.Add(new Vector3(x1,WaterLevel,z2));
-            vertices.Add(new Vector3(x2,WaterLevel,z1)); vertices.Add(new Vector3(x2,WaterLevel,z2));
-            uvs.Add(new Vector2(x1*.1f,z1*.1f));uvs.Add(new Vector2(x1*.1f,z2*.1f));uvs.Add(new Vector2(x2*.1f,z1*.1f));uvs.Add(new Vector2(x2*.1f,z2*.1f));
-            indices.Add(k);indices.Add(k+1);indices.Add(k+2);indices.Add(k+2);indices.Add(k+1);indices.Add(k+3);
+            int k=vertices.Count,nx=Mathf.CeilToInt((x2-x1)/3f),nz=Mathf.CeilToInt((z2-z1)/3f);
+            for(int x=0;x<=nx;x++)for(int z=0;z<=nz;z++) {
+                float wx=Mathf.Lerp(x1,x2,(float)x/nx),wz=Mathf.Lerp(z1,z2,(float)z/nz);
+                vertices.Add(new Vector3(wx,WaterLevel,wz));uvs.Add(new Vector2(wx*.1f,wz*.1f));
+                if(x<nx && z<nz){int a=k+x*(nz+1)+z,b=a+nz+1;indices.Add(a);indices.Add(a+1);indices.Add(b);indices.Add(b);indices.Add(a+1);indices.Add(b+1);}
+            }
         }
         Strip(OuterLeft,OuterSouth,OuterRight,InnerSouth);
         Strip(OuterLeft,InnerNorth,OuterRight,OuterNorth);
@@ -296,7 +339,7 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     void OnGUI()
     {
         if (!hero || hero.UiInputBlocked || hero.IsDead || riding) return;
-        string message = Time.time < warningUntil ? "THE CURRENT IS TOO STRONG  •  USE THE ZIPLINE" : (IsNearLaunch() || IsNearBank()) ? (hero.IsKatanaDrawn ? "SHEATHE KATANA [E] TO USE ZIPLINE" : IsNearLaunch() ? "[Z]  RIDE ZIPLINE TO THE TEMPLE" : "[Z]  RETURN TO THE MOUNTAIN") : null;
+        string message = (IsNearLaunch() || IsNearBank()) ? (hero.IsKatanaDrawn ? "SHEATHE KATANA [E] TO USE ZIPLINE" : IsNearLaunch() ? "[Z]  RIDE ZIPLINE TO THE TEMPLE" : "[Z]  RETURN TO THE MOUNTAIN") : null;
         if (message == null) return;
         if(promptStyle==null){promptStyle=new GUIStyle(GUI.skin.box);promptStyle.fontSize=Mathf.Clamp(Screen.width/90,15,24);promptStyle.alignment=TextAnchor.MiddleCenter;promptStyle.normal.textColor=new Color(1f,.93f,.72f);}
         float width=Mathf.Min(Screen.width-30,700);GUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.79f,width,48),message,promptStyle);

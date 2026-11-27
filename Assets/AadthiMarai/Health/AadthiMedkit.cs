@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -7,13 +8,28 @@ using UnityEngine.InputSystem;
 public sealed class AadthiMedkit : MonoBehaviour
 {
     public int Count { get; private set; }
+    public bool HasBridgeClue { get; private set; }
     JungleHealth health;
     AadthiHeroMovement hero;
     string message;
     float messageUntil;
+    float clueUntil;
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+    static void RegisterStartingMedkit()
+    {
+        SceneManager.sceneLoaded -= AddStartingMedkit;
+        SceneManager.sceneLoaded += AddStartingMedkit;
+    }
+    static void AddStartingMedkit(Scene scene,LoadSceneMode mode)
+    {
+        if(scene.name!="JungleSanctuary_Temple")return;
+        var player=FindAnyObjectByType<AadthiHeroMovement>();
+        if(player && !player.GetComponent<AadthiMedkit>())player.gameObject.AddComponent<AadthiMedkit>();
+    }
     void Awake()
     {
+        Count=1;
         health = GetComponent<JungleHealth>();
         hero = GetComponent<AadthiHeroMovement>();
     }
@@ -30,7 +46,9 @@ public sealed class AadthiMedkit : MonoBehaviour
     public void Collect()
     {
         Count += 2;
-        ShowMessage("2 MEDKITS PICKED UP  •  Press Q to heal");
+        HasBridgeClue = true;
+        clueUntil = Time.unscaledTime + 11f;
+        ShowMessage("2 MEDKITS + ANCIENT BRIDGE CLUE  •  Q: HEAL  •  C: READ CLUE");
     }
 
     public bool TryUse()
@@ -54,13 +72,23 @@ public sealed class AadthiMedkit : MonoBehaviour
         if (!hero || hero.UiInputBlocked || hero.IsDead) return;
 #if ENABLE_INPUT_SYSTEM
         if (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) TryUse();
+        if (Keyboard.current != null && Keyboard.current.cKey.wasPressedThisFrame && HasBridgeClue) clueUntil = Time.unscaledTime + 10f;
 #elif ENABLE_LEGACY_INPUT_MANAGER
         if (Input.GetKeyDown(KeyCode.Q)) TryUse();
+        if (Input.GetKeyDown(KeyCode.C) && HasBridgeClue) clueUntil = Time.unscaledTime + 10f;
 #endif
     }
 
     void OnGUI()
     {
+        if (HasBridgeClue && Time.unscaledTime < clueUntil && !AadthiGameSettings.MenuVisible)
+        {
+            float w = Mathf.Min(590f, Screen.width - 30f);
+            var clueBox = new Rect((Screen.width-w)*.5f, Screen.height*.20f, w, 100f);
+            GUI.Box(clueBox, GUIContent.none);
+            var clueStyle = new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter, wordWrap=true, fontSize=16 };
+            GUI.Label(clueBox, "ANCIENT BRIDGE CLUE\n\nFirst comes daylight; then the night rises; last the serpent wakes.\nPress C to read this clue again.", clueStyle);
+        }
         if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
         const float rightInset = 88f;
         float width = Mathf.Min(320f, Screen.width - rightInset - 10f);
@@ -82,7 +110,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
     Vector3 basePosition;
     float pickupAfter;
     bool collected;
-    Material caseMaterial, crossMaterial, handleMaterial;
+    Material caseMaterial, crossMaterial, handleMaterial, clueMaterial;
 
     public void Initialize(Transform bear, AadthiMedkit owner)
     {
@@ -112,6 +140,9 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         // The front cross is visible at ground level as well as from above.
         Part("Front cross horizontal", new Vector3(0f, 0f, -.151f), new Vector3(.26f, .07f, .012f), crossMaterial);
         Part("Front cross vertical", new Vector3(0f, 0f, -.152f), new Vector3(.07f, .24f, .012f), crossMaterial);
+        var parchment = MakeMaterial(new Color(.83f,.67f,.36f));
+        Part("Ancient bridge clue parchment", new Vector3(.38f,.03f,0f), new Vector3(.25f,.06f,.36f), parchment);
+        clueMaterial = parchment;
     }
 
     Material MakeMaterial(Color color)
@@ -165,7 +196,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
     void OnGUI()
     {
         if (!CanClaim) return;
-        float width = Mathf.Min(300f, Screen.width - 20f);
+        float width = Mathf.Min(390f, Screen.width - 20f);
         if (width <= 0f) return;
         var old = GUI.color;
         GUI.color = new Color(0f, 0f, 0f, .7f);
@@ -173,7 +204,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         GUI.Box(box, GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15 };
-        GUI.Label(box, "T  CLAIM 2 MEDKITS", style);
+        GUI.Label(box, "T  CLAIM MEDKITS + BRIDGE CLUE", style);
         GUI.color = old;
     }
     void OnDestroy()
@@ -181,6 +212,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         if (caseMaterial) Destroy(caseMaterial);
         if (crossMaterial) Destroy(crossMaterial);
         if (handleMaterial) Destroy(handleMaterial);
+        if (clueMaterial) Destroy(clueMaterial);
     }
 }
 

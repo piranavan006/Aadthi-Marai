@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 namespace AadthiMarai.Royal {
-// Animates the existing painted light sources without changing the background artwork.
+// Animates the painted background and its light sources without moving menu controls.
 public sealed class RoyalMenuFire : MonoBehaviour {
  const int FlameWidth = 48, FlameHeight = 96;
  readonly List<Image> flames = new List<Image>();
@@ -13,6 +13,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
  readonly List<Image> mist = new List<Image>();
  Texture2D flameTexture, glowTexture, mistTexture;
  Sprite flameSprite, glowSprite, mistSprite;
+ Image backgroundImage;
+ Material backgroundMaterial, previousBackgroundMaterial;
  Color32[] pixels;
  float nextFrame;
 
@@ -24,6 +26,13 @@ public sealed class RoyalMenuFire : MonoBehaviour {
   var atmosphere=background.parent as RectTransform;
   if(atmosphere) Stretch(atmosphere);
   Stretch(background);
+  backgroundImage = background.GetComponent<Image>();
+  var backgroundShader = Resources.Load<Shader>("RoyalMenuAtmosphere");
+  if (backgroundImage && backgroundShader) {
+   previousBackgroundMaterial = backgroundImage.material;
+   backgroundMaterial = new Material(backgroundShader) { name = "Animated menu atmosphere (runtime)" };
+   backgroundImage.material = backgroundMaterial;
+  }
   flameTexture = new Texture2D(FlameWidth, FlameHeight, TextureFormat.RGBA32, false);
   flameTexture.name = "Menu flame (runtime)";
   flameTexture.wrapMode = TextureWrapMode.Clamp;
@@ -70,10 +79,10 @@ public sealed class RoyalMenuFire : MonoBehaviour {
   layer.offsetMin = layer.offsetMax = Vector2.zero;
   if (parent.name == "AdventureLoading") layer.SetAsFirstSibling();
   // Normalized positions match the painted lanterns and torches in Background.png.
-  AddLight(layer, new Vector2(.057f, .315f), new Vector2(50, 72), new Vector2(205, 205), strength * .45f);
-  AddLight(layer, new Vector2(.124f, .487f), new Vector2(23, 37), new Vector2(100, 110), strength * .55f);
-  AddLight(layer, new Vector2(.833f, .617f), new Vector2(29, 58), new Vector2(128, 144), strength * .8f);
-  AddLight(layer, new Vector2(.931f, .574f), new Vector2(12, 26), new Vector2(55, 65), strength * .7f);
+  AddLight(layer, new Vector2(.057f, .315f), new Vector2(50, 72), new Vector2(205, 205), strength * .75f);
+  AddLight(layer, new Vector2(.124f, .487f), new Vector2(23, 37), new Vector2(100, 110), strength * .8f);
+  AddLight(layer, new Vector2(.833f, .617f), new Vector2(29, 58), new Vector2(128, 144), strength);
+  AddLight(layer, new Vector2(.931f, .574f), new Vector2(12, 26), new Vector2(55, 65), strength * .9f);
  }
 
  void CreateLoadingAtmosphere(RectTransform parent) {
@@ -104,7 +113,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
  void Update() {
   if (!flameTexture) return;
   float t = Time.unscaledTime;
-  if (t >= nextFrame) { nextFrame = t + 1f / 15f; AnimateFlame(t); }
+  if (backgroundMaterial) backgroundMaterial.SetFloat("_MenuTime", t);
+  if (t >= nextFrame) { nextFrame = t + 1f / 24f; AnimateFlame(t); }
   for(int i=0;i<mist.Count;i++)if(mist[i]){
    float x=(i==0?.22f:.79f)+Mathf.Sin(t*.22f+i*1.8f)*.025f;
    var rect=mist[i].rectTransform;rect.anchorMin=rect.anchorMax=new Vector2(x,i==0?.31f:.24f);
@@ -120,7 +130,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
    float flicker = .82f + .12f * Mathf.Sin(t * 8.1f + i * 1.7f) + .06f * Mathf.Sin(t * 15.3f + i);
    flames[i].color = new Color(1f, 1f, 1f, strengths[i] * flicker);
    glows[i].color = new Color(1f, 1f, 1f, strengths[i] * (.62f + .38f * flicker));
-   flames[i].rectTransform.localScale = new Vector3(.94f + .06f * flicker, .94f + .09f * flicker, 1f);
+   flames[i].rectTransform.localScale = new Vector3(.91f + .10f * flicker, .90f + .16f * flicker, 1f);
+   flames[i].rectTransform.localRotation = Quaternion.Euler(0f, 0f, 4f * Mathf.Sin(t * 3.4f + i * 2f));
   }
  }
  void AnimateFlame(float t) {
@@ -139,6 +150,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
   flameTexture.SetPixels32(pixels); flameTexture.Apply(false, false);
  }
  void OnDestroy() {
+  if (backgroundImage && backgroundImage.material == backgroundMaterial) backgroundImage.material = previousBackgroundMaterial;
+  if (backgroundMaterial) Destroy(backgroundMaterial);
   if (flameSprite) Destroy(flameSprite); if (glowSprite) Destroy(glowSprite); if(mistSprite)Destroy(mistSprite);
   if (flameTexture) Destroy(flameTexture); if (glowTexture) Destroy(glowTexture); if(mistTexture)Destroy(mistTexture);
  }

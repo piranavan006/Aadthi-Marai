@@ -7,7 +7,7 @@ public sealed class TempleGuardianProgress
     public enum Objective
     {
         InvestigateEntrance, DiscoverShrine, SolveTrial, ClaimBlade,
-        ReturnToTemple, DefeatGuardians, EnterTemple, Complete
+        ReturnToTemple, DefeatGuardians, FindTempleKey, UnlockTempleDoor, EnterTemple, Complete
     }
 
     public Objective Current { get; private set; } = Objective.InvestigateEntrance;
@@ -31,9 +31,11 @@ public sealed class TempleGuardianProgress
         if (Current != Objective.DefeatGuardians || !BladeClaimed || (index != 0 && index != 1)) return false;
         if (index == 0) { if (FirstGuardianDefeated) return false; FirstGuardianDefeated = true; }
         else { if (SecondGuardianDefeated) return false; SecondGuardianDefeated = true; }
-        if (FirstGuardianDefeated && SecondGuardianDefeated) Advance(Objective.DefeatGuardians, Objective.EnterTemple);
+        if (FirstGuardianDefeated && SecondGuardianDefeated) Advance(Objective.DefeatGuardians, Objective.FindTempleKey);
         return true;
     }
+    public bool CollectTempleKey() => Advance(Objective.FindTempleKey, Objective.UnlockTempleDoor);
+    public bool UnlockTempleDoor() => Advance(Objective.UnlockTempleDoor, Objective.EnterTemple);
     public bool EnterTemple() => Advance(Objective.EnterTemple, Objective.Complete);
     public void ResetBattleAfterDeath()
     {

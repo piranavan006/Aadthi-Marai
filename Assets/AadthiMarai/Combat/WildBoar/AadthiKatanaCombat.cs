@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 #endif
 
-// A committed, grounded slash: input starts a swing; only its contact window hits.
+// A grounded slash: movement remains available; only its contact window hits.
 [DefaultExecutionOrder(150)]
 [RequireComponent(typeof(AadthiHeroMovement))]
 public sealed class AadthiKatanaCombat : MonoBehaviour
@@ -61,11 +61,13 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
 #endif
         if (!IsAttacking) return;
         float t=Progress;
+        Vector3 facing=Vector3.ProjectOnPlane(transform.forward,Vector3.up);
+        if(facing.sqrMagnitude>.001f)attackDirection=facing.normalized;
         // A short, collision-aware step carries the strike forward without changing its total distance with frame rate.
         float step=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.12f,.52f,t));
         float advance=Mathf.Max(0f,step-lungeProgress)*lungeDistance;
         lungeProgress=step;
-        if (advance>0f && motor && motor.enabled && GroundAhead(advance)) motor.Move(attackDirection*advance);
+        if (advance>0f && !movement.HasMovementInput && motor && motor.enabled && GroundAhead(advance)) motor.Move(attackDirection*advance);
         movement.animator.SetFloat("KatanaAttackPhase",t);movement.animator.SetLayerWeight(layer,Mathf.SmoothStep(0,1,t/.14f)*(1-Mathf.SmoothStep(0,1,(t-.80f)/.20f)));
         if (!contact && t>=.49f) { contact=true; Strike(); }
         if (t>=1f)
@@ -85,6 +87,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     void Strike()
     {
         if (TempleGuardianMission.Instance && TempleGuardianMission.Instance.TryGuardianStrike(transform.position, transform.forward, reach, damage)) return;
+        if (AadthiDreadwoodSkeleton.TryStrike(transform, reach, damage)) { Hits++; return; }
         Vector3 origin=transform.position+Vector3.up*.85f;
         int count=Physics.OverlapSphereNonAlloc(origin,reach,overlaps,~0,QueryTriggerInteraction.Ignore);
         MountainBoarEncounter target=null;float nearest=float.PositiveInfinity;
@@ -147,15 +150,16 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
                 float turn=side*(Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.10f,.48f,Progress))*2f-1f)*bend;
                 chest.rotation=Quaternion.AngleAxis(11f*turn,transform.up)*Quaternion.AngleAxis(4f*bend,transform.right)*chest.rotation;
             }
+            float stance=bend*(1f-Mathf.Clamp01(movement.GroundSpeed/.65f));
             if (rightSlash)
             {
-                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,-14f*bend,22f*bend,-6f*bend);
-                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,5f*bend,9f*bend,6f*bend);
+                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,-14f*stance,22f*stance,-6f*stance);
+                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,5f*stance,9f*stance,6f*stance);
             }
             else
             {
-                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,-14f*bend,22f*bend,6f*bend);
-                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,5f*bend,9f*bend,-6f*bend);
+                PoseLeg(rightUpperLeg,rightLowerLeg,rightFoot,-14f*stance,22f*stance,6f*stance);
+                PoseLeg(leftUpperLeg,leftLowerLeg,leftFoot,5f*stance,9f*stance,-6f*stance);
             }
             // Let the empty arm counterbalance the wide sword sweep.
             if(leftUpperArm && leftLowerArm)

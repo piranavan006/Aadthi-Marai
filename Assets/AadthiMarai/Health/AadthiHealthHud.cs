@@ -57,6 +57,6 @@ public sealed class AadthiHealthHud : MonoBehaviour
     {
         if (deathRoot) deathRoot.SetActive(true);
         if (deathFade) { deathFade.alpha = Mathf.Clamp01(alpha); deathFade.blocksRaycasts = true; }
-        if (restartLabel) restartLabel.text = loading ? "STARTING AGAIN…" : "RETURNING TO THE TRAIL ENTRANCE";
+        if (restartLabel) restartLabel.text = loading ? "STARTING AGAIN…" : "RETURNING TO THE LOST VILLAGE";
     }
 }

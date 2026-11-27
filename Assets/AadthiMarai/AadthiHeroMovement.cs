@@ -45,8 +45,9 @@ public class AadthiHeroMovement : MonoBehaviour
     private bool katanaTransferPending, katanaTransferToSheath;
     public bool IsKatanaDrawn => swordDrawn;
     public bool CombatAttackActive { get; set; }
+    public bool HasMovementInput { get; private set; }
     public bool IsKatanaBusy => swordBusy || CombatAttackActive || IsReactingToImpact || IsZiplining;
-    public void ToggleKatana() { if (!swordBusy && !CombatAttackActive && !IsZiplining && !IsReactingToImpact && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
+    public void ToggleKatana() { if (!AadthiClueStonePuzzle.IsCarryingStone && !swordBusy && !CombatAttackActive && !IsZiplining && !IsReactingToImpact && !jumpPending && slideTimer <= 0f && motor && motor.isGrounded) StartCoroutine(DrawOrSheatheKatana()); }
     public float walkSpeed = 2.5f;
     public float runSpeed = 5.5f;
     [Min(0.1f)] public float jumpHeight = 1.1f;
@@ -238,7 +239,7 @@ public class AadthiHeroMovement : MonoBehaviour
 
     void Update()
     {
-        if (IsDead || IsZiplining) return;
+        if (IsDead || IsZiplining || !motor || !motor.enabled) return;
         if (impactKnockdownAnimation && Time.time >= impactControlUntil && (supportedGround || motor.isGrounded))
         {
             impactKnockdownAnimation = false;
@@ -268,8 +269,9 @@ public class AadthiHeroMovement : MonoBehaviour
         jumpPressed = Input.GetKeyDown(KeyCode.Space);
 #endif
         if (UiInputBlocked) { input = Vector2.zero; running = false; slidePressed = false; drawPressed = false; jumpPressed = false; planarVelocity = Vector3.zero; velocityChange = Vector3.zero; }
-        if (CombatAttackActive) { input=Vector2.zero; slidePressed=drawPressed=jumpPressed=false; planarVelocity=velocityChange=Vector3.zero; }
+        if (CombatAttackActive) { slidePressed=drawPressed=jumpPressed=false; }
         if (IsReactingToImpact) { input=Vector2.zero; running=false; slidePressed=drawPressed=jumpPressed=false; }
+        HasMovementInput=input.sqrMagnitude>.01f;
         Vector3 forward = view ? Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized : Vector3.forward;
         Vector3 right = Vector3.Cross(Vector3.up, forward);
         Vector3 direction = Vector3.ClampMagnitude(forward * input.y + right * input.x, 1);
@@ -301,6 +303,11 @@ public class AadthiHeroMovement : MonoBehaviour
         planarVelocity = Vector3.SmoothDamp(planarVelocity, targetVelocity, ref velocityChange, .14f);
         if (planarVelocity.sqrMagnitude > .004f)
             transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(planarVelocity), 540 * Time.deltaTime);
+#if ENABLE_INPUT_SYSTEM
+        else if (CombatAttackActive && !UiInputBlocked && view && Mouse.current != null &&
+                 Cursor.lockState == CursorLockMode.Locked && Mathf.Abs(Mouse.current.delta.ReadValue().x) > .01f && forward.sqrMagnitude > .01f)
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(forward), 540 * Time.deltaTime);
+#endif
         float gravity = Physics.gravity.y * jumpGravityMultiplier;
         if (wasGrounded && verticalSpeed < 0f) verticalSpeed = -2f;
         if (jumpPressed && wasGrounded && verticalSpeed <= 0f && !swordBusy && !sliding && !jumpPending)
@@ -435,6 +442,17 @@ public class AadthiHeroMovement : MonoBehaviour
         // Align the visible handle itself, including its real scale and offset.
         if (swordGrip) katana.position += palm - swordGrip.position;
         else katana.position = palm + rotation * new Vector3(0,.10f,0);
+    }
+
+    // The relic animation has already brought the sword to the hero's hands.
+    public bool EquipClaimedKatana()
+    {
+        if(IsDead || swordDrawn || swordBusy || !animator || !PrepareKatana())return false;
+        if(!reachMotion)reachMotion=animator.GetComponent<AadthiKatanaReach>();
+        if(!reachMotion)reachMotion=animator.gameObject.AddComponent<AadthiKatanaReach>();
+        if(!reachMotion.Begin(animator,swordHand,katanaMount,stowedPosition,stowedRotation))return false;
+        reachMotion.SetPhase(1f);reachMotion.SetHolding(true);reachMotion.End();
+        swordDrawn=true;AttachKatanaToHand();return true;
     }
 
     private void AttachKatanaToHand()
@@ -629,14 +647,14 @@ public class AadthiHeroMovement : MonoBehaviour
         if (arm) arm.rotation = Quaternion.AngleAxis(-12f * weight, transform.right) * arm.rotation;
     }
 
-    // A step off the narrow temple path should look like a fall, not a walk
-    // cycle held in mid-air. Normal intentional jump poses are left alone.
+    // Use the fall pose for long descents everywhere, including the mountain
+    // above the river. Short, intentional jumps retain their authored pose.
     void ApplyRavineFallPose()
     {
-        if (!animator || !animator.isHuman || supportedGround || jumpPending || jumpInFlight || verticalSpeed > -2f) return;
-        var p = transform.position;
-        if (p.x < -355f || p.x > -90f || p.z < 397f || p.z > 610f || p.y > 3f) return;
-        float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, -7f, verticalSpeed));
+        if (!animator || !animator.isHuman || supportedGround || jumpPending || verticalSpeed > -2f) return;
+        float threshold = jumpInFlight ? -8f : -2f;
+        if (verticalSpeed > threshold) return;
+        float weight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(threshold, threshold - 5f, verticalSpeed));
         float sway = Mathf.Sin(Time.time * 5f) * 3f * weight;
         var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
         if (chest) chest.rotation = Quaternion.AngleAxis((-12f+sway)*weight, transform.right) * chest.rotation;

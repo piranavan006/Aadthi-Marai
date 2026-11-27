@@ -27,8 +27,18 @@ public class AadthiFollowCamera : MonoBehaviour
     private float distance;
     private Vector3 smoothedFocus;
     private bool initialized;
+    private bool initializedOnce;
     private bool ownsCursor;
     private bool skipNextLook;
+    // Keep the camera behind the hero while a close-up interaction is active,
+    // so the wheel pedestal cannot push the camera inside the character.
+    public void FaceInteraction(Vector3 direction)
+    {
+        direction=Vector3.ProjectOnPlane(direction,Vector3.up);
+        if(direction.sqrMagnitude<.001f) return;
+        float targetYaw=Mathf.Atan2(direction.x,direction.z)*Mathf.Rad2Deg;
+        yaw=Mathf.LerpAngle(yaw,targetYaw,1f-Mathf.Exp(-10f*Time.deltaTime));
+    }
     private Vector3 followVelocity;
     private float verticalVelocity,verticalGoal,currentDistance,distanceVelocity;
     private CharacterController targetController;
@@ -43,10 +53,12 @@ public class AadthiFollowCamera : MonoBehaviour
 
     void InitializeOrbit()
     {
-        // Keep the saved framing; do not rotate the player or its model.
+        // Match the hero's starting direction on the first jungle frame.
         Vector3 relative = offset - Vector3.up * targetHeight * target.lossyScale.y;
         distance = Mathf.Max(0.5f, relative.magnitude);
         yaw = Mathf.Atan2(-relative.x, -relative.z) * Mathf.Rad2Deg;
+        if (!initializedOnce && target.gameObject.scene.name == "JungleSanctuary_Temple" && target.GetComponent<AadthiHeroMovement>())
+            yaw = target.eulerAngles.y;
         pitch = Mathf.Clamp(Mathf.Asin(relative.y / distance) * Mathf.Rad2Deg,
                             minimumPitch, maximumPitch);
         smoothedFocus = FocusPoint;
@@ -54,6 +66,7 @@ public class AadthiFollowCamera : MonoBehaviour
         currentDistance=distance;distanceVelocity=0;targetController=target.GetComponent<CharacterController>();
         targetMovement=target.GetComponent<AadthiHeroMovement>();
         initialized = true;
+        initializedOnce = true;
     }
 
     bool GameHasFocus()

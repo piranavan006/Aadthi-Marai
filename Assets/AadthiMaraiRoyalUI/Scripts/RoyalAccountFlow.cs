@@ -20,6 +20,11 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
  public bool IsOnboarded { get; private set; }
  public bool Busy { get; private set; }
  public bool Initialized { get; private set; }
+ public GameObject guestIdPage { get; private set; }
+ public TMP_InputField guestIdInput { get; private set; }
+ TMP_Text guestIdStatus;
+ string guestIdError="";
+ const int MinimumAge=15;
  string scope="",accountError="",nameError="",ageError="",homeError="";
  int lastLocale=-1,baseYear;
  bool refreshingDate;
@@ -59,11 +64,18 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
  {"stepAccount",new[]{"ACCOUNT","கணக்கு","ගිණුම"}},
  {"stepName",new[]{"NAME","பெயர்","නම"}},
  {"stepAge",new[]{"AGE","வயது","වයස"}}
+ ,{"guestIdTitle",new[]{"CREATE YOUR GUEST ID","உங்கள் விருந்தினர் ID","ඔබේ අමුත්තාගේ ID"}}
+ ,{"guestIdPrompt",new[]{"Choose your player ID","உங்கள் வீரர் ID-ஐ உள்ளிடவும்","ඔබේ ක්‍රීඩක ID ඇතුළත් කරන්න"}}
+ ,{"guestIdHint",new[]{"Your player ID...","உங்கள் வீரர் ID...","ඔබේ ක්‍රීඩක ID..."}}
+ ,{"guestIdPrivacy",new[]{"Your profile and progress are saved on this device.","உங்கள் விவரமும் முன்னேற்றமும் இந்தச் சாதனத்தில் சேமிக்கப்படும்.","ඔබේ පැතිකඩ සහ ප්‍රගතිය මෙම උපාංගයේ සුරැකේ."}}
+ ,{"guestIdError",new[]{"Use 3–20 letters or numbers. _ and - are allowed.","3–20 எழுத்துகள் அல்லது எண்களை உள்ளிடவும். _ மற்றும் - பயன்படுத்தலாம்.","අකුරු හෝ ඉලක්කම් 3–20ක් ඇතුළත් කරන්න. _ සහ - භාවිත කළ හැක."}}
+ ,{"underage",new[]{"You must be at least 15 years old to play.","விளையாட குறைந்தது 15 வயது இருக்க வேண்டும்.","ක්‍රීඩා කිරීමට අවම වශයෙන් වයස අවුරුදු 15ක් විය යුතුය."}}
  };
  public string Translate(string key) { return phrases.TryGetValue(key,out var p)?p[Mathf.Clamp(ui?ui.language:0,0,2)]:key; }
  public string ExtraCharacters() => string.Join("",phrases.Values.SelectMany(v=>v));
  public void Initialize(){
   if(Initialized)return;Initialized=true;baseYear=DateTime.Today.Year;
+  CreateGuestIdPage();
   Bind("GuestAccountButton",ChooseGuest);Bind("GoogleAccountButton",()=>ChooseSocial("Google"));Bind("FacebookAccountButton",()=>ChooseSocial("Facebook"));
   Bind("CancelSocialSignIn",CancelSignIn);Bind("AccountExitButton",()=>ui.Show("Exit"));
   Bind("AgeBackButton",()=>ui.Show("Profile"));Bind("AgeCompleteButton",CompleteDateOfBirth);Bind("ManageAccountButton",ChangeAccount);
@@ -80,15 +92,48 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
  public void ResumeSavedAccount(){
   CancelPending();IsOnboarded=false;CurrentProvider=null;CurrentIdentity=null;scope="";
   string provider=PlayerPrefs.GetString("AM.Account.ActiveProvider","");
-  if(provider=="Guest"){string identity=PlayerPrefs.GetString("AM.Account.GuestId","");if(!string.IsNullOrEmpty(identity)){AcceptIdentity("Guest",identity,true);return;}}
+  if(provider=="Guest" && PlayerPrefs.GetInt("AM.Account.GuestCustomId",0)==1){string identity=PlayerPrefs.GetString("AM.Account.GuestId","");if(IsValidGuestId(identity)){AcceptIdentity("Guest",identity,true);return;}}
   ui.Show("Account");
   if((provider=="Google"||provider=="Facebook")&&social&&social.IsAvailable(provider))ChooseSocial(provider,true);
  }
  public void ChooseGuest(){
   CancelPending();if(social)social.SignOut();accountError="";
-  string id=PlayerPrefs.GetString("AM.Account.GuestId","");
-  if(string.IsNullOrEmpty(id)){id=ui.playerId;PlayerPrefs.SetString("AM.Account.GuestId",id);}
-  AcceptIdentity("Guest",id);
+  IsOnboarded=false;CurrentProvider=null;CurrentIdentity=null;scope="";guestIdError="";
+  guestIdInput.SetTextWithoutNotify(PlayerPrefs.GetInt("AM.Account.GuestCustomId",0)==1?PlayerPrefs.GetString("AM.Account.GuestId",""):"");
+  ui.Show("GuestId");
+ }
+ public static bool IsValidGuestId(string value){
+  if(string.IsNullOrEmpty(value)||value.Length<3||value.Length>20)return false;
+  return value.All(c=>(c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-');
+ }
+ public void SubmitGuestId(){
+  var id=guestIdInput?guestIdInput.text.Trim():"";
+  if(!IsValidGuestId(id)){guestIdError="guestIdError";RefreshVisibleText();return;}
+  id=id.ToLowerInvariant();PlayerPrefs.SetString("AM.Account.GuestId",id);PlayerPrefs.SetInt("AM.Account.GuestCustomId",1);
+  guestIdError="";AcceptIdentity("Guest",id,false,true);
+ }
+ void CreateGuestIdPage(){
+  guestIdPage=Instantiate(ui.profile,ui.profile.transform.parent,false);guestIdPage.name="GuestId";
+  var input=guestIdPage.GetComponentInChildren<TMP_InputField>(true);guestIdInput=input;input.name="GuestIdInput";input.characterLimit=20;
+  input.contentType=TMP_InputField.ContentType.Standard;input.SetTextWithoutNotify("");input.onValueChanged.RemoveAllListeners();
+  input.onValueChanged.AddListener(v=>{if(!string.IsNullOrEmpty(guestIdError)){guestIdError="";RefreshVisibleText();}});
+  var transforms=guestIdPage.GetComponentsInChildren<Transform>(true);
+  foreach(var t in transforms){
+   if(t.name=="A_nameTitle")t.name="A_guestIdTitle";
+   else if(t.name=="A_namePrompt")t.name="A_guestIdPrompt";
+   else if(t.name=="A_nameHint")t.name="A_guestIdHint";
+   else if(t.name=="A_namePrivacy")t.name="A_guestIdPrivacy";
+   else if(t.name=="ProfileBack")t.name="GuestIdBack";
+   else if(t.name=="ProfileContinue")t.name="GuestIdContinue";
+   else if(t.name=="PlayerId"||t.name=="ProfilePlayerId")t.gameObject.SetActive(false);
+  }
+  foreach(var d in guestIdPage.GetComponentsInChildren<TMP_Dropdown>(true))d.gameObject.SetActive(false);
+  foreach(var b in guestIdPage.GetComponentsInChildren<UnityEngine.UI.Button>(true)){
+   if(b.name=="GuestIdBack"){b.onClick.RemoveAllListeners();b.onClick.AddListener(()=>ui.Show("Account"));}
+   if(b.name=="GuestIdContinue"){b.onClick.RemoveAllListeners();b.onClick.AddListener(SubmitGuestId);}
+  }
+  var original=ui.error;guestIdStatus=guestIdPage.GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t=>t.name==original.name);
+  guestIdPage.SetActive(false);
  }
  async void ChooseSocial(string provider,bool restore=false){
   if(Busy)return;
@@ -104,20 +149,19 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   catch(Exception){if(this)accountError="authFailed";}
   finally{if(this){Busy=false;RefreshVisibleText();}}
  }
- void AcceptIdentity(string provider,string identity,bool restoring=false){
+ void AcceptIdentity(string provider,string identity,bool restoring=false,bool requireProfile=false){
   CurrentProvider=provider;CurrentIdentity=identity;scope=ProfileKey(provider,identity);
   PlayerPrefs.SetString("AM.Account.ActiveProvider",provider);
   string id=PlayerPrefs.GetString(scope+".PlayerId","");
   if(string.IsNullOrEmpty(id)){id=provider=="Guest"?identity:"AM-"+scope.Substring(scope.Length-12).ToUpperInvariant();PlayerPrefs.SetString(scope+".PlayerId",id);}
   ui.playerId=id;PlayerPrefs.SetString("AM.Royal.PlayerId",id);
   string stored=PlayerPrefs.GetString(scope+".Name","");
-  if(string.IsNullOrEmpty(stored)&&provider=="Guest")stored=PlayerPrefs.GetString("AM.Royal.Nickname","");
   ui.nickname.SetTextWithoutNotify(stored);
   string dob=PlayerPrefs.GetString(scope+".BirthDate","");SetDateFromStorage(dob);
   DateTime date;int years;bool dateValid=TryDate(out date,out years);
-  IsOnboarded=PlayerPrefs.GetInt(scope+".Complete",0)==1&&IsValidName(stored)&&dateValid;
+  IsOnboarded=PlayerPrefs.GetInt(scope+".Complete",0)==1&&IsValidName(stored)&&dateValid&&years>=MinimumAge&&!requireProfile;
   if(IsOnboarded){SyncProfile(stored,date,years);ui.Show(restoring?"PlayOptions":"Home");}
-  else ui.Show(PlayerPrefs.GetInt(scope+".NameComplete",0)==1&&IsValidName(stored)?"AgeSetup":"Profile");
+  else ui.Show(!requireProfile&&PlayerPrefs.GetInt(scope+".NameComplete",0)==1&&IsValidName(stored)?"AgeSetup":"Profile");
   PlayerPrefs.Save();RefreshVisibleText();
  }
  public static bool IsValidName(string value){
@@ -129,11 +173,11 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   if(!IsValidName(ui.nickname.text)){nameError="nameError";RefreshVisibleText();return;}
   PlayerPrefs.SetString(scope+".Name",ui.nickname.text.Trim());PlayerPrefs.SetInt(scope+".NameComplete",1);PlayerPrefs.Save();nameError="";ageError="";ui.Show("AgeSetup");
  }
- public void BackFromName(){CancelPending();ui.Show("Account");}
+ public void BackFromName(){CancelPending();ui.Show(CurrentProvider=="Guest"?"GuestId":"Account");}
  public string GuardScreen(string requested){
-  if(requested!="Home")return requested;
+  if(requested!="Home" && requested!="PlayOptions" && requested!="NewGameConfirm" && requested!="Guide" && requested!="Settings" && requested!="Characters" && requested!="Preview")return requested;
   if(IsOnboarded)return requested;
-  if(string.IsNullOrEmpty(scope))return "Account";
+  if(string.IsNullOrEmpty(scope))return guestIdPage && guestIdPage.activeSelf?"GuestId":"Account";
   return PlayerPrefs.GetInt(scope+".NameComplete",0)==1?"AgeSetup":"Profile";
  }
  public static int CalculateAge(DateTime birth,DateTime today){int a=today.Year-birth.Year;if(birth.Date>today.Date.AddYears(-a))a--;return a;}
@@ -164,6 +208,7 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
  public void CompleteDateOfBirth(){
   if(string.IsNullOrEmpty(scope)||!IsValidName(PlayerPrefs.GetString(scope+".Name",""))){ui.Show("Profile");return;}
   if(!TryDate(out var birth,out var ageValue)){ageError="dobError";RefreshVisibleText();return;}
+  if(ageValue<MinimumAge){PlayerPrefs.SetString(scope+".BirthDate",birth.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture));PlayerPrefs.SetInt(scope+".Complete",0);PlayerPrefs.Save();IsOnboarded=false;ageError="underage";RefreshVisibleText();return;}
   string name=PlayerPrefs.GetString(scope+".Name","");PlayerPrefs.SetString(scope+".BirthDate",birth.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture));PlayerPrefs.SetInt(scope+".Complete",1);SyncProfile(name,birth,ageValue);PlayerPrefs.Save();
   IsOnboarded=true;nameError=ageError=homeError="";ui.journey=false;ui.Show("Home");
  }
@@ -201,7 +246,7 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
      HideDuringLoading(ui.guide);HideDuringLoading(ui.settings);HideDuringLoading(ui.demo);HideDuringLoading(ui.hud);
      var exit=ui.Find<RectTransform>("Exit");if(exit)HideDuringLoading(exit.gameObject);
     }
-    HideDuringLoading(accountPage);HideDuringLoading(agePage);
+    HideDuringLoading(accountPage);HideDuringLoading(agePage);HideDuringLoading(guestIdPage);
     var style=GetComponent<ReferenceUIStyle>();
     if(style){if(style.logo)HideDuringLoading(style.logo.gameObject);if(style.subtitle)HideDuringLoading(style.subtitle.gameObject);if(style.progress)HideDuringLoading(style.progress.gameObject);}
    }
@@ -222,6 +267,7 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   foreach(var t in GetComponentsInChildren<TMP_Text>(true))if(t.name.StartsWith("A_"))t.text=Translate(t.name.Substring(2));
   if(accountStatus){accountStatus.text=Busy?Translate("signingIn"):string.IsNullOrEmpty(accountError)?Translate("guestNote"):Translate(accountError);accountStatus.color=Busy||string.IsNullOrEmpty(accountError)?new Color(.23f,.13f,.045f):new Color(.46f,.04f,.02f);}
   if(nameStatus)nameStatus.text=string.IsNullOrEmpty(nameError)?"":Translate(nameError);
+  if(guestIdStatus)guestIdStatus.text=string.IsNullOrEmpty(guestIdError)?"":Translate(guestIdError);
   if(ageStatus)ageStatus.text=string.IsNullOrEmpty(ageError)?"":Translate(ageError);
   if(computedAge)computedAge.text=TryDate(out var birth,out var a)?string.Format(Translate("ageResult"),a):"";
   if(ageId)ageId.text=ui.T("id")+ui.playerId;
@@ -235,13 +281,13 @@ public sealed class RoyalAccountFlow : MonoBehaviour {
   if(!ui)return;
   var style=GetComponent<ReferenceUIStyle>();
   var manuscript=ui.Find<RectTransform>("Manuscript");
-  bool name=ui.currentScreen=="Profile";
+  bool name=ui.currentScreen=="Profile"||ui.currentScreen=="GuestId";
   if(manuscript){manuscript.anchoredPosition=new Vector2(0,name?-45:-115);manuscript.sizeDelta=new Vector2(1290,name?560:730);}
   var paper=ui.Find<UnityEngine.UI.Image>("PalmLeafManuscript");if(paper)paper.rectTransform.sizeDelta=new Vector2(1290,name?560:730);
   var shadow=ui.Find<UnityEngine.UI.Image>("ManuscriptShadow");if(shadow)shadow.rectTransform.sizeDelta=new Vector2(1310,name?578:748);
   if(style&&style.progress){
    style.progress.anchoredPosition=new Vector2(0,name?-385:-510);
-   bool setup=ui.currentScreen=="Account"||ui.currentScreen=="Profile"||ui.currentScreen=="AgeSetup";style.progress.gameObject.SetActive(setup);int step=ui.currentScreen=="Account"?0:ui.currentScreen=="Profile"?1:2;
+   bool setup=ui.currentScreen=="Account"||ui.currentScreen=="GuestId"||ui.currentScreen=="Profile"||ui.currentScreen=="AgeSetup";style.progress.gameObject.SetActive(setup);int step=ui.currentScreen=="Account"||ui.currentScreen=="GuestId"?0:ui.currentScreen=="Profile"?1:2;
    string[] keys={"stepAccount","stepName","stepAge"};
    for(int i=0;i<3;i++){var t=style.progress.Find("Step"+i).GetComponent<TMP_Text>();t.text=(i+1)+"  "+Translate(keys[i]);t.color=i<=step?new Color(1,.78f,.36f):new Color(.65f,.62f,.52f);}
   }

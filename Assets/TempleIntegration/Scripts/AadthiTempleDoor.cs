@@ -13,6 +13,7 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     public float travel = 9.1f, openingSeconds = 2.6f;
     public float halfWidth = 9f, height = 34.15f, swingDegrees;
     public float interactionReach = 3.2f;
+    public bool edgeHinges;
     public string doorLabel = "temple entrance";
     public float OpenFraction => progress;
     public bool Opening => opening;
@@ -53,7 +54,12 @@ public sealed class AadthiTempleDoor : MonoBehaviour
         bool occupied = PlayerInDoorway();
         if (!opening && progress > 0 && occupied) opening = true;
         // A swinging leaf must not sweep through the hero while opening either.
-        if (swingDegrees != 0 && occupied) return;
+        if (swingDegrees != 0 && occupied)
+        {
+            // Inward-opening entrance leaves swing away from a player outside.
+            bool safeOutside = edgeHinges && opening && hero && transform.InverseTransformPoint(hero.position).z < .6f;
+            if (!safeOutside) return;
+        }
         progress = Mathf.MoveTowards(progress, opening ? 1 : 0, Time.deltaTime / Mathf.Max(.1f, openingSeconds));
         ApplyPose(Mathf.SmoothStep(0, 1, progress));
     }
@@ -88,6 +94,14 @@ public sealed class AadthiTempleDoor : MonoBehaviour
         {
             leftPanel.localRotation = leftClosedRotation * Quaternion.Euler(0, -swingDegrees * amount, 0);
             rightPanel.localRotation = rightClosedRotation * Quaternion.Euler(0, swingDegrees * amount, 0);
+            if (edgeHinges)
+            {
+                float halfPanel = halfWidth * .5f;
+                Vector3 leftHinge = leftClosedPosition + leftClosedRotation * Vector3.left * halfPanel;
+                Vector3 rightHinge = rightClosedPosition + rightClosedRotation * Vector3.right * halfPanel;
+                leftPanel.localPosition = leftHinge + leftPanel.localRotation * Vector3.right * halfPanel;
+                rightPanel.localPosition = rightHinge + rightPanel.localRotation * Vector3.left * halfPanel;
+            }
         }
         else
         {
