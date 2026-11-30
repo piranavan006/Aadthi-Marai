@@ -104,7 +104,7 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     static AudioClip MakeEffect(string label,int type)
     {
         const int rate=22050;
-        float length=type==0 ? .22f : type==1 ? .32f : .34f;
+        float length=type==0 ? .22f : type==1 ? .38f : .34f;
         float[] samples=new float[Mathf.CeilToInt(rate*length)];
         var random=new System.Random(31+type);
         float low=0, peak=.001f;
@@ -115,7 +115,9 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
             low+=(noise-low)*(type==1 ? .3f : .08f);
             float env=type==1 ? Mathf.Sin(Mathf.PI*p)*Mathf.Sin(Mathf.PI*p) : Mathf.Exp(-p*(type==0 ? 6f : 5f));
             float tone=Mathf.Sin(2*Mathf.PI*(type==0 ? 95f : 135f)*t);
-            samples[i]=(type==1 ? low*.7f : low*.7f+tone*.25f)*env;
+            // A short filtered air sweep and faint metal ring track the blade,
+            // while impact sounds are played only when a target is struck.
+            samples[i]=type==1 ? ((noise-low)*.35f+low*.55f+Mathf.Sin(2f*Mathf.PI*780f*t)*.035f)*env : (low*.7f+tone*.25f)*env;
             peak=Mathf.Max(peak,Mathf.Abs(samples[i]));
         }
         float gain=.85f/peak;

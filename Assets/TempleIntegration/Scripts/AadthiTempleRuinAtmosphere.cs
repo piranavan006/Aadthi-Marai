@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
 {
     const string RootName="AADTHI - ruined temple daylight";
-    static readonly Vector3[] Breaches={new Vector3(-260f,0f,301f),new Vector3(-255f,0f,322f),new Vector3(-265f,0f,345f)};
+    static readonly Vector3[] Breaches={new Vector3(-260f,0f,301f),new Vector3(-255f,0f,322f),new Vector3(-265f,0f,345f),new Vector3(-273f,0f,309f),new Vector3(-247f,0f,313f),new Vector3(-275f,0f,338f),new Vector3(-246f,0f,348f)};
     readonly List<Light> sceneLamps=new List<Light>();
     readonly List<Light> suns=new List<Light>();
     readonly List<float> sunLevels=new List<float>();
@@ -20,7 +20,14 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
     readonly List<MaterialPropertyBlock> hallOriginalBlocks=new List<MaterialPropertyBlock>();
     readonly List<Color> hallColors=new List<Color>();
     readonly List<Renderer> visionHidden=new List<Renderer>();
+    readonly List<Renderer> brokenOriginalRenderers=new List<Renderer>();
+    readonly List<Collider> brokenOriginalColliders=new List<Collider>();
+    readonly List<Renderer> existingRuinRenderers=new List<Renderer>();
+    readonly List<Collider> visionHiddenColliders=new List<Collider>();
     bool visionActive;
+    Transform ruinedArchitecture;
+    Material crackMaterial;
+    Mesh brokenColumnMesh;
     AadthiHeroMovement hero;
     Material beamMaterial;
     Texture2D beamTexture;
@@ -69,7 +76,8 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
         }
         Physics.SyncTransforms();
         OpenOverlappingRoofLayers();
-        if(stone){AddFallenStone(stone);AddBrokenColumns(stone);}
+        if(stone){AddFallenStone(stone);AddBrokenColumns(stone);BuildDamagedHall(area,stone);}
+        FindExistingRuins(area);
         TintHallSurfaces(area);
         // Only old, stationary lights in this hall are extinguished. The hero's
         // carried torch is outside this set and continues to work normally.
@@ -116,8 +124,20 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
         if(active)
         {
             visionHidden.Clear();
+            if(ruinedArchitecture)ruinedArchitecture.gameObject.SetActive(false);
+            foreach(var r in brokenOriginalRenderers)if(r)r.enabled=true;
+            foreach(var c in brokenOriginalColliders)if(c)c.enabled=true;
             foreach(var r in GetComponentsInChildren<MeshRenderer>(true))
                 if(r.enabled && (r.name=="Weathered fallen temple stone" || r.name=="Fallen weathered column fragment" || r.name=="Surviving broken roof" || r.name=="Dusty sun shaft" || r.name=="Sunlight across temple floor")){r.enabled=false;visionHidden.Add(r);}
+            visionHiddenColliders.Clear();
+            var seen=new HashSet<Collider>();
+            foreach(var r in existingRuinRenderers)
+            {
+                if(!r || !r.enabled)continue;
+                r.enabled=false;visionHidden.Add(r);
+                foreach(var c in r.GetComponents<Collider>())
+                    if(c && c.enabled && seen.Add(c)){c.enabled=false;visionHiddenColliders.Add(c);}
+            }
             foreach(var r in openedRoofRenderers)if(r)r.enabled=true;
         }
         else
@@ -125,7 +145,13 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
             foreach(var r in openedRoofRenderers)if(r)r.enabled=false;
             foreach(var r in visionHidden)if(r)r.enabled=true;
             visionHidden.Clear();
+            foreach(var c in visionHiddenColliders)if(c)c.enabled=true;
+            visionHiddenColliders.Clear();
+            foreach(var r in brokenOriginalRenderers)if(r)r.enabled=false;
+            foreach(var c in brokenOriginalColliders)if(c)c.enabled=false;
+            if(ruinedArchitecture)ruinedArchitecture.gameObject.SetActive(true);
         }
+        Physics.SyncTransforms();
     }
     void Update()
     {
@@ -324,12 +350,126 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
             var collider=column.GetComponent<Collider>();if(collider)Destroy(collider);
         }
     }
-    void AddRock(Vector3 pos,Vector3 scale,Material stone,System.Random random)
+    void FindExistingRuins(GameObject area)
+    {
+        if(!area)return;
+        var oldDamage=area.transform.Find("ANCIENT RUIN DAMAGE • fallen masonry and surface fractures");
+        var dressing=area.transform.Find("ABANDONED TEMPLE DRESSING • roots leaves and fallen stone");
+        foreach(var r in area.GetComponentsInChildren<MeshRenderer>(false))
+        {
+            if((oldDamage&&r.transform.IsChildOf(oldDamage)) || (dressing&&r.transform.IsChildOf(dressing)) || r.name=="Weathered fallen temple block")
+                existingRuinRenderers.Add(r);
+        }
+    }
+    void HideBrokenOriginal(Renderer renderer)
+    {
+        if(!renderer || !renderer.enabled)return;
+        renderer.enabled=false;brokenOriginalRenderers.Add(renderer);
+        foreach(var c in renderer.GetComponents<Collider>())
+            if(c&&c.enabled){c.enabled=false;brokenOriginalColliders.Add(c);}
+    }
+    void BuildDamagedHall(GameObject area,Material stone)
+    {
+        ruinedArchitecture=new GameObject("Present day fractured hall").transform;
+        ruinedArchitecture.SetParent(transform,false);
+        brokenColumnMesh=CreateBrokenColumnMesh();
+        var damagedPositions=new List<Vector3>();
+        var random=new System.Random(24173);
+        var renderers=area.GetComponentsInChildren<MeshRenderer>(false);
+        foreach(var r in renderers)
+        {
+            if(r.name!="Ancient ring-carved granite pillar" || !r.enabled)continue;
+            Vector3 p=r.bounds.center;
+            if(p.x< -280f||p.x> -240f||p.z<294f||p.z>360f)continue;
+            int row=Mathf.RoundToInt((p.z-296.2f)/8.8f);
+            int col=p.x< -273f?0:p.x< -260f?1:p.x< -247f?2:3;
+            bool damaged=col==1?row%2==0:col==2?row%2==1:(row+col)%3!=1;
+            if(!damaged)continue;
+            float bottom=r.bounds.min.y;
+            damagedPositions.Add(p);HideBrokenOriginal(r);
+            float height=1.55f+(float)random.NextDouble()*2.5f;
+            var stump=new GameObject("Broken standing temple column",typeof(MeshFilter),typeof(MeshRenderer),typeof(CapsuleCollider));
+            stump.transform.SetParent(ruinedArchitecture,false);stump.transform.position=new Vector3(p.x,bottom,p.z);
+            stump.transform.rotation=Quaternion.Euler(0f,(float)random.NextDouble()*360f,0f);
+            stump.transform.localScale=new Vector3(1.5f,height,1.5f);
+            stump.GetComponent<MeshFilter>().sharedMesh=brokenColumnMesh;stump.GetComponent<Renderer>().sharedMaterial=stone;
+            var c=stump.GetComponent<CapsuleCollider>();c.center=new Vector3(0f,.46f,0f);c.radius=.42f;c.height=.92f;
+            float outward=p.x< -260f?-1f:1f;
+            var fallen=new GameObject("Broken fallen temple column",typeof(MeshFilter),typeof(MeshRenderer));
+            fallen.transform.SetParent(ruinedArchitecture,false);
+            fallen.transform.position=new Vector3(p.x+outward*1.6f,3.35f,p.z+.45f);
+            fallen.transform.rotation=Quaternion.Euler(0f,(float)random.NextDouble()*35f,-90f*outward);
+            fallen.transform.localScale=new Vector3(1.15f,2.6f+(float)random.NextDouble()*1.8f,1.15f);
+            fallen.GetComponent<MeshFilter>().sharedMesh=brokenColumnMesh;fallen.GetComponent<Renderer>().sharedMaterial=stone;
+            for(int k=0;k<4;k++)
+            {
+                Vector3 pos=new Vector3(p.x+outward*(.8f+(float)random.NextDouble()*3f),2.98f,p.z+((float)random.NextDouble()-.5f)*3.2f);
+                float size=.45f+(float)random.NextDouble()*.7f;
+                AddRock(pos,new Vector3(size,size*.55f,size*.8f),stone,random,ruinedArchitecture);
+            }
+        }
+        // A destroyed column cannot leave its carved capital floating above it.
+        foreach(var r in renderers)
+        {
+            if(r.name!="Lotus corbel capital"||!r.enabled)continue;
+            var p=r.bounds.center;
+            foreach(var column in damagedPositions)
+                if(Mathf.Abs(p.x-column.x)<1.1f&&Mathf.Abs(p.z-column.z)<1.1f){HideBrokenOriginal(r);break;}
+        }
+        AddFloorCracks(stone);
+    }
+    Mesh CreateBrokenColumnMesh()
+    {
+        const int sides=12;
+        var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+        var random=new System.Random(8371);
+        for(int i=0;i<sides;i++)
+        {
+            float a=i*Mathf.PI*2f/sides;float top=.72f+(float)random.NextDouble()*.28f;
+            vertices.Add(new Vector3(Mathf.Cos(a)*.5f,0,Mathf.Sin(a)*.5f));
+            vertices.Add(new Vector3(Mathf.Cos(a)*.5f,top,Mathf.Sin(a)*.5f));
+            uv.Add(new Vector2(i/(float)sides,0));uv.Add(new Vector2(i/(float)sides,1));
+        }
+        int middle=vertices.Count;vertices.Add(new Vector3(0,.76f,0));uv.Add(new Vector2(.5f,.5f));
+        for(int i=0;i<sides;i++)
+        {
+            int a=i*2,b=((i+1)%sides)*2;
+            triangles.Add(a);triangles.Add(a+1);triangles.Add(b);triangles.Add(b);triangles.Add(a+1);triangles.Add(b+1);
+            triangles.Add(middle);triangles.Add(b+1);triangles.Add(a+1);
+        }
+        var mesh=new Mesh{name="Jagged fractured stone column"};mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();generatedMeshes.Add(mesh);return mesh;
+    }
+    void AddFloorCracks(Material stone)
+    {
+        crackMaterial=new Material(stone){name="Dark weathered stone fractures"};
+        var color=new Color(.065f,.055f,.045f,1f);crackMaterial.color=color;
+        if(crackMaterial.HasProperty("_BaseColor"))crackMaterial.SetColor("_BaseColor",color);
+        var vertices=new List<Vector3>();var indices=new List<int>();var uv=new List<Vector2>();var random=new System.Random(9471);
+        for(int i=0;i<24;i++)
+        {
+            float x=-260f+(i%2==0?-1f:1f)*(5f+(i%4)*5.2f);
+            Vector3 point=new Vector3(x,2.90f,291f+(i/2)*5.5f);
+            float heading=(float)random.NextDouble()*Mathf.PI*2f;
+            for(int segment=0;segment<5;segment++)
+            {
+                heading+=((float)random.NextDouble()-.5f)*.9f;
+                Vector3 next=point+new Vector3(Mathf.Cos(heading),0,Mathf.Sin(heading))*(.45f+(float)random.NextDouble()*.65f);
+                Vector3 side=Vector3.Cross(Vector3.up,(next-point).normalized)*(.025f+(float)random.NextDouble()*.035f);
+                int n=vertices.Count;vertices.Add(point-side);vertices.Add(point+side);vertices.Add(next-side);vertices.Add(next+side);
+                uv.Add(Vector2.zero);uv.Add(Vector2.right);uv.Add(Vector2.up);uv.Add(Vector2.one);
+                indices.Add(n);indices.Add(n+1);indices.Add(n+2);indices.Add(n+2);indices.Add(n+1);indices.Add(n+3);point=next;
+            }
+        }
+        var mesh=new Mesh{name="Irregular cracks in the ancient floor"};mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();mesh.RecalculateBounds();generatedMeshes.Add(mesh);
+        var go=new GameObject("Cracked temple floor",typeof(MeshFilter),typeof(MeshRenderer));go.transform.SetParent(ruinedArchitecture,false);
+        go.GetComponent<MeshFilter>().sharedMesh=mesh;var renderer=go.GetComponent<MeshRenderer>();renderer.sharedMaterial=crackMaterial;renderer.shadowCastingMode=ShadowCastingMode.Off;
+    }
+    void AddRock(Vector3 pos,Vector3 scale,Material stone,System.Random random,Transform parent=null)
     {
         int variant=random.Next(rockMeshes.Length);
         if(!rockMeshes[variant])rockMeshes[variant]=CreateRockMesh(variant);
         var go=new GameObject("Weathered fallen temple stone",typeof(MeshFilter),typeof(MeshRenderer));
-        go.transform.SetParent(transform,false);go.transform.position=pos;go.transform.localScale=scale;
+        go.transform.SetParent(parent?parent:transform,false);go.transform.position=pos;go.transform.localScale=scale;
         go.transform.rotation=Quaternion.Euler((float)random.NextDouble()*35f,(float)random.NextDouble()*180f,(float)random.NextDouble()*25f);
         go.GetComponent<MeshFilter>().sharedMesh=rockMeshes[variant];
         go.GetComponent<Renderer>().sharedMaterial=stone;
@@ -362,8 +502,11 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
         RestoreEnvironment();foreach(var lamp in sceneLamps)if(lamp)lamp.enabled=true;
         foreach(var r in openedRoofRenderers)if(r)r.enabled=true;
         foreach(var c in openedRoofColliders)if(c)c.enabled=true;
+        foreach(var r in brokenOriginalRenderers)if(r)r.enabled=true;
+        foreach(var c in brokenOriginalColliders)if(c)c.enabled=true;
         if(beamMaterial)Destroy(beamMaterial);if(beamTexture)Destroy(beamTexture);
         if(lightPoolMaterial)Destroy(lightPoolMaterial);if(lightPoolTexture)Destroy(lightPoolTexture);
+        if(crackMaterial)Destroy(crackMaterial);
         foreach(var mesh in generatedMeshes)if(mesh)Destroy(mesh);
     }
 }

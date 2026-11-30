@@ -2,6 +2,7 @@ using System;
 
 // Session-only story state. The encounter will own this state once its scene
 // objects and combat integration have been connected; it does not alter saves.
+[Serializable]
 public sealed class TempleGuardianProgress
 {
     public enum Objective
@@ -10,10 +11,10 @@ public sealed class TempleGuardianProgress
         ReturnToTemple, DefeatGuardians, FindTempleKey, UnlockTempleDoor, EnterTemple, Complete
     }
 
-    public Objective Current { get; private set; } = Objective.InvestigateEntrance;
-    public bool BladeClaimed { get; private set; }
-    public bool FirstGuardianDefeated { get; private set; }
-    public bool SecondGuardianDefeated { get; private set; }
+    [field: UnityEngine.SerializeField] public Objective Current { get; private set; } = Objective.InvestigateEntrance;
+    [field: UnityEngine.SerializeField] public bool BladeClaimed { get; private set; }
+    [field: UnityEngine.SerializeField] public bool FirstGuardianDefeated { get; private set; }
+    [field: UnityEngine.SerializeField] public bool SecondGuardianDefeated { get; private set; }
     public event Action<Objective> ObjectiveChanged;
 
     public bool DiscoverEntrance() => Advance(Objective.InvestigateEntrance, Objective.DiscoverShrine);

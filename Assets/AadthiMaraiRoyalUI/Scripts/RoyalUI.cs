@@ -58,7 +58,20 @@ public class RoyalUI : MonoBehaviour {
  {"hands",new[]{"Empty hands","வெறுங்கைகள்","හිස් අත්"}},
  {"reload",new[]{"Reload","மீண்டும் நிரப்பு","නැවත පුරවන්න"}},
  {"slide",new[]{"Slide","சறுக்கு","ලිස්සා යන්න"}},
- {"controlNote",new[]{"No gameplay controller exists in this UI project. All controls are planned.","இந்த UI திட்டத்தில் இயக்கக் கட்டுப்பாடு இல்லை. அனைத்தும் திட்டமிடப்பட்டவை.","මෙම UI ව්‍යාපෘතියේ ක්‍රීඩා පාලකයක් නැත. සියලු පාලන සැලසුම් කර ඇත."}},
+ {"controlNote",new[]{"Some actions are available only near an object or after finding an item.","சில செயல்கள் பொருளின் அருகில் அல்லது பொருளைக் கண்ட பின் மட்டுமே கிடைக்கும்.","සමහර ක්‍රියා ලබා ගත හැක්කේ වස්තුවක් අසලදී හෝ භාණ්ඩයක් සොයාගත් පසුව පමණි."}},
+ {"guideMove",new[]{"Move","நகர்வு","ගමන් කරන්න"}},
+ {"guideLook",new[]{"Look around","சுற்றிப் பார்","වටපිට බලන්න"}},
+ {"guideRun",new[]{"Run / toggle run","ஓடு / ஓட்டத்தை மாற்று","දුවන්න"}},
+ {"guideSlide",new[]{"Slide while running","ஓடும்போது சறுக்கு","දුවන විට ලිස්සන්න"}},
+ {"guideSword",new[]{"Draw / sheath katana","கத்தியை எடு / உறையிடு","කඩුව අදින්න / කොපුවට දමන්න"}},
+  {"guideBlade",new[]{"Switch ancient blade (after finding it)","பழங்காலக் கத்திக்கு மாறு (கண்ட பின்)","පැරණි කඩුවට මාරු වන්න (සොයාගත් පසු)"}},
+ {"guideAttack",new[]{"Attack with drawn katana","கத்தியால் தாக்கு","කඩුවෙන් පහර දෙන්න"}},
+ {"guideMap",new[]{"Field map","வரைபடம்","සිතියම"}},
+ {"guideBag",new[]{"Backpack","முதுகுப்பை","ගමන් මල්ල"}},
+ {"guideHeal",new[]{"Use medkit","மருந்துப் பெட்டியைப் பயன்படுத்து","ප්‍රථමාධාර භාවිත කරන්න"}},
+ {"guideNotes",new[]{"Field notes (in clue room)","குறிப்புகள் (தடய அறையில்)","සටහන් (ඉඟි කාමරයේදී)"}},
+ {"guideTorch",new[]{"Take torch (near torch)","தீப்பந்தத்தை எடு (அருகில்)","පන්දම ගන්න (අසලදී)"}},
+ {"guideSettings",new[]{"Settings / close menu","அமைப்புகள் / மெனுவை மூடு","සැකසුම් / මෙනුව වසන්න"}},
  {"start",new[]{"START GAME","விளையாட்டைத் தொடங்கு","ක්‍රීඩාව අරඹන්න"}},
  {"language",new[]{"Language","மொழி","භාෂාව"}},
  {"master",new[]{"Master Volume","முதன்மை ஒலி","ප්‍රධාන ශබ්දය"}},
@@ -110,7 +123,30 @@ public class RoyalUI : MonoBehaviour {
   music.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));
   effects.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Effects",.8f));
   master.onValueChanged.AddListener(v=>SaveAudio()); music.onValueChanged.AddListener(v=>SaveAudio()); effects.onValueChanged.AddListener(v=>SaveAudio());
-  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();if(!setup||setup.IsOnboarded)Show("PlayOptions");}
+  SaveAudio(); PlayerPrefs.Save(); ConfigureGuide(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();if(!setup||setup.IsOnboarded)Show("PlayOptions");}
+ }
+ void ConfigureGuide() {
+  if(!guide)return;
+  var content=guide.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="Content" && t.parent && t.parent.name=="Viewport");
+  if(!content || content.childCount==0)return;
+  var entries=AadthiControlsCatalog.Entries;
+  while(content.childCount<entries.Length) { var row=Instantiate(content.GetChild(content.childCount-1).gameObject,content); row.name="Control_extra"+content.childCount; }
+  for(int i=0;i<content.childCount;i++) {
+   var row=content.GetChild(i);row.gameObject.SetActive(i<entries.Length);if(i>=entries.Length)continue;
+   var texts=row.GetComponentsInChildren<TMP_Text>(true);
+   var key=texts.FirstOrDefault(t=>t.name=="ControlKey");if(key){key.text=entries[i].key;key.rectTransform.sizeDelta=new Vector2(300,55);key.rectTransform.anchoredPosition=new Vector2(-260,0);key.enableAutoSizing=true;key.fontSizeMin=14;key.fontSizeMax=21;}
+   var action=texts.FirstOrDefault(t=>t.name=="ControlAction" || (t.name.StartsWith("L_") && t.name!="L_planned" && t.name!="L_available"));if(action){action.name="ControlAction";action.text=entries[i].Description(language);action.rectTransform.sizeDelta=new Vector2(470,55);action.rectTransform.anchoredPosition=new Vector2(155,0);action.enableAutoSizing=true;action.fontSizeMin=15;action.fontSizeMax=23;}
+   foreach(var status in texts.Where(t=>t.name=="L_planned" || t.name=="L_available"))status.gameObject.SetActive(false);
+  }
+ }
+ void RefreshGuideLanguage(){
+  if(!guide)return;
+  var content=guide.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="Content" && t.parent && t.parent.name=="Viewport");
+  if(!content)return;
+  for(int i=0;i<content.childCount && i<AadthiControlsCatalog.Entries.Length;i++){
+   var action=content.GetChild(i).GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t=>t.name=="ControlAction");
+   if(action)action.text=AadthiControlsCatalog.Entries[i].Description(language);
+  }
  }
  public void SetLanguage(int value) {if(updating)return; language=Mathf.Clamp(value,0,2);PlayerPrefs.SetInt("AM.Royal.Language",language); PlayerPrefs.Save();RefreshText();}
  public void RefreshText() {
@@ -124,6 +160,7 @@ public class RoyalUI : MonoBehaviour {
   var exitStatus=Find<TMP_Text>("ExitStatus");if(exitStatus)exitStatus.text=errorKey=="exitEditor"?T(errorKey):"";
   var guideButton=Find<TMP_Text>("GuideContinueLabel");if(guideButton)guideButton.text=T(journey?"start":"continue");
   if(selectionMessage)selectionMessage.text=string.IsNullOrEmpty(selectedCharacter)?"":T("selected")+T(selectedCharacter=="Male"?"male":"female");
+  RefreshGuideLanguage();
   foreach(var shape in GetComponentsInChildren<RoyalIndicText>(true))shape.Refresh();
   updating=false;
   var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.RefreshVisibleText();var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.RefreshText();

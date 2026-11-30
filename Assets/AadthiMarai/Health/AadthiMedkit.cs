@@ -48,7 +48,7 @@ public sealed class AadthiMedkit : MonoBehaviour
         Count += 2;
         HasBridgeClue = true;
         clueUntil = Time.unscaledTime + 11f;
-        ShowMessage("2 MEDKITS + ANCIENT BRIDGE CLUE  •  Q: HEAL  •  C: READ CLUE");
+        ShowMessage("2 மருத்துவப் பெட்டிகள் + பாலத்தின் பழங்காலக் குறிப்பு  •  Q: சிகிச்சை  •  C: குறிப்பு");
     }
 
     public bool TryUse()
@@ -56,12 +56,12 @@ public sealed class AadthiMedkit : MonoBehaviour
         if (Count <= 0 || !health || health.IsDefeated || !hero || hero.IsDead) return false;
         if (health.CurrentHealth >= health.maximumHealth)
         {
-            ShowMessage("HEALTH FULL  •  Medkit saved");
+            ShowMessage("உடல்நலம் முழுமையாக உள்ளது  •  மருத்துவப் பெட்டி சேமிக்கப்பட்டது");
             return false;
         }
         if (!health.Heal(150f)) return false;
         Count--;
-        ShowMessage("MEDKIT USED  •  Health restored");
+        ShowMessage("மருத்துவப் பெட்டி பயன்படுத்தப்பட்டது  •  உடல்நலம் மீண்டது");
         return true;
     }
 
@@ -87,7 +87,7 @@ public sealed class AadthiMedkit : MonoBehaviour
             var clueBox = new Rect((Screen.width-w)*.5f, Screen.height*.20f, w, 100f);
             GUI.Box(clueBox, GUIContent.none);
             var clueStyle = new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter, wordWrap=true, fontSize=16 };
-            GUI.Label(clueBox, "ANCIENT BRIDGE CLUE\n\nFirst comes daylight; then the night rises; last the serpent wakes.\nPress C to read this clue again.", clueStyle);
+            AadthiTamilGUI.Label(clueBox, "பாலத்தின் பழங்காலக் குறிப்பு\n\nமுதலில் பகலொளி; பின் இரவு எழும்; கடைசியில் பாம்பு விழித்தெழும்.\nமீண்டும் படிக்க C அழுத்தவும்.", 16);
         }
         if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
         const float rightInset = 88f;
@@ -98,8 +98,8 @@ public sealed class AadthiMedkit : MonoBehaviour
         GUI.Box(new Rect(Screen.width - width - rightInset, 18f, width, 55f), GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
-        string text = Time.unscaledTime < messageUntil ? message : "MEDKIT  " + Count + "    •    Q  HEAL";
-        GUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, style);
+        string text = Time.unscaledTime < messageUntil ? message : "மருத்துவப் பெட்டி  " + Count + "    •    Q  சிகிச்சை";
+        AadthiTamilGUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, 15);
         GUI.color = old;
     }
 }
@@ -204,7 +204,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         GUI.Box(box, GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15 };
-        GUI.Label(box, "T  CLAIM MEDKITS + BRIDGE CLUE", style);
+        AadthiTamilGUI.Label(box, "T  மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்", 15);
         GUI.color = old;
     }
     void OnDestroy()

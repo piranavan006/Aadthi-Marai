@@ -12,13 +12,51 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     readonly List<Sconce> sconces=new List<Sconce>();
     readonly List<Material> materials=new List<Material>();
     AadthiHeroMovement hero;
-    bool placed;
+    bool placed,placing;
+    int placementIndex;
+    public int PlacedSconceIndex => placementIndex;
+    AadthiPortableTorch pendingTorch;
     float placedAt;
+    public bool FullyLit { get { return placed && Time.time-placedAt >= (sconces.Count<=1 ? 0f : 1f+(sconces.Count-1)*.4f+.4f); } }
 
+    void OnEnable()
+    {
+        // Runtime-created holders survive a Play Mode script reload, but the
+        // readonly C# list does not. Reconnect to the existing objects.
+        if(sconces.Count==0 && transform.Find("Torch placement sconce"))RestoreSconces();
+    }
     void Start()
     {
         hero=FindAnyObjectByType<AadthiHeroMovement>();
-        BuildSconces();
+        if(sconces.Count==0)BuildSconces();
+    }
+    void RestoreSconces()
+    {
+        var first=transform.Find("Torch placement sconce");
+        var template=transform.Find("Unlit pillar torch 1");
+        if(first && template && !first.Find("Pillar flame"))
+        {
+            foreach(string name in new[]{"Wooden torch","Pillar flame"})
+            {
+                var source=template.Find(name);if(!source)continue;
+                var copy=Instantiate(source.gameObject,first,false);copy.name=name;
+            }
+        }
+        for(int i=0;i<10;i++)
+        {
+            var root=transform.Find(i==0?"Torch placement sconce":"Unlit pillar torch "+i);
+            if(!root)continue;
+            var flame=root.Find("Pillar flame");
+            var outer=flame?flame.Find("Outer fire"):null;var inner=flame?flame.Find("Fire core"):null;
+            var lightTransform=flame?flame.Find("Pillar torch light"):null;
+            sconces.Add(new Sconce{basePosition=root.position,flame=flame?flame.gameObject:null,
+                outer=outer,inner=inner,light=lightTransform?lightTransform.GetComponent<Light>():null,start=-1});
+        }
+        if(placed && placementIndex>=0 && placementIndex<sconces.Count)
+        {
+            var root=transform.Find(placementIndex==0?"Torch placement sconce":"Unlit pillar torch "+placementIndex);
+            var wood=root?root.Find("Wooden torch"):null;if(wood)wood.gameObject.SetActive(false);
+        }
     }
 
     void BuildSconces()
@@ -60,7 +98,7 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
             Part(PrimitiveType.Cylinder,"Iron torch holder",root.transform,new Vector3(0,.16f,0),new Vector3(.19f,.10f,.19f),iron);
             Part(PrimitiveType.Cube,"Sconce bracket",root.transform,new Vector3(0,.04f,0),new Vector3(.35f,.10f,.35f),iron);
             var s=new Sconce{basePosition=p};
-            if(i>0)
+            // Every pillar can receive the portable torch.
             {
                 Part(PrimitiveType.Cylinder,"Wooden torch",root.transform,new Vector3(0,.27f,0),new Vector3(.055f,.30f,.055f),wood);
                 s.flame=new GameObject("Pillar flame");s.flame.transform.SetParent(root.transform,false);s.flame.transform.localPosition=new Vector3(0,.63f,0);
@@ -84,35 +122,59 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
         var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");var material=new Material(shader);material.color=color;
         if(emission!=Color.black){material.EnableKeyword("_EMISSION");material.SetColor("_EmissionColor",emission);}materials.Add(material);return material;
     }
+    int NearestSconce()
+    {
+        if(!hero)return -1;
+        int nearest=-1;float best=2.3f*2.3f;
+        for(int i=0;i<sconces.Count;i++)
+        {
+            var d=hero.transform.position-sconces[i].basePosition;d.y=0;
+            if(d.sqrMagnitude<best){best=d.sqrMagnitude;nearest=i;}
+        }
+        return nearest;
+    }
     public bool CanPlace()
     {
-        if(placed || sconces.Count==0 || !hero || hero.IsDead || hero.UiInputBlocked || !AadthiClueChamberDoor.IsBroken || !AadthiPortableTorch.IsCarried)return false;
-        var d=hero.transform.position-sconces[0].basePosition;d.y=0;return d.sqrMagnitude<2.3f*2.3f;
+        return !placed && !placing && hero && !hero.IsDead && !hero.UiInputBlocked &&
+               AadthiClueChamberDoor.IsBroken && AadthiPortableTorch.IsCarried && NearestSconce()>=0;
     }
     public bool TryPlace()
     {
         if(!CanPlace())return false;
+        int chosen=NearestSconce();
         var torch=FindAnyObjectByType<AadthiPortableTorch>();
-        if(!torch || !torch.PlaceInSconce(sconces[0].basePosition))return false;
-        placed=true;placedAt=Time.time;return true;
+        if(!torch || chosen<0 || !torch.PlaceInSconce(sconces[chosen].basePosition))return false;
+        placementIndex=chosen;placing=true;pendingTorch=torch;
+        return true;
     }
     void Update()
     {
         if(!hero)hero=FindAnyObjectByType<AadthiHeroMovement>();
+        if(placing)
+        {
+            if(pendingTorch && pendingTorch.IsPlaced)
+            {
+                placed=true;placedAt=Time.time;placing=false;
+                var root=transform.Find(placementIndex==0?"Torch placement sconce":"Unlit pillar torch "+placementIndex);
+                var wood=root?root.Find("Wooden torch"):null;if(wood)wood.gameObject.SetActive(false);
+            }
+            else if(!pendingTorch || !pendingTorch.PlacementActive)placing=false;
+        }
 #if ENABLE_INPUT_SYSTEM
         if(Keyboard.current!=null && Keyboard.current.fKey.wasPressedThisFrame && CanPlace())TryPlace();
 #elif ENABLE_LEGACY_INPUT_MANAGER
         if(Input.GetKeyDown(KeyCode.F) && CanPlace())TryPlace();
 #endif
         if(!placed)return;
-        for(int i=1;i<sconces.Count;i++)
+        for(int i=0;i<sconces.Count;i++)
         {
+            if(i==placementIndex)continue;
             var s=sconces[i];
-            if(s.start<0 && Time.time-placedAt >= 1f+(i-1)*.4f){s.start=Time.time;if(s.flame)s.flame.SetActive(true);}
+            if(s.start<0 && Time.time-placedAt >= 1f+i*.4f){s.start=Time.time;if(s.flame)s.flame.SetActive(true);}
             if(s.start<0)continue;
             float strength=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.4f,Time.time-s.start));
             float flicker=Mathf.PerlinNoise(Time.time*5f,i*2.13f);
-            if(s.light)s.light.intensity=strength*(1.35f+.35f*flicker);
+            if(s.light)s.light.intensity=strength*(.65f+.16f*flicker);
             if(s.outer)s.outer.localScale=new Vector3(.16f,.25f+.06f*flicker,.16f)*strength;
             if(s.inner)s.inner.localScale=new Vector3(.09f,.17f+.04f*flicker,.09f)*strength;
         }
@@ -121,7 +183,7 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     {
         if(!CanPlace())return;
         var style=new GUIStyle(GUI.skin.box){fontSize=16,alignment=TextAnchor.MiddleCenter};
-        GUI.Box(new Rect(Screen.width*.5f-185,Screen.height*.75f,370,38),"[F] PLACE TORCH IN PILLAR",style);
+        AadthiTamilGUI.Box(new Rect(Screen.width*.5f-220,Screen.height*.75f,440,42),"[F] தீப்பந்தத்தைத் தூணில் வைக்கவும்");
     }
     void OnDestroy(){foreach(var material in materials)if(material)Destroy(material);}
 }

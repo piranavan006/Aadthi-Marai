@@ -31,7 +31,29 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
         var compass = miniature ? transform.Find("North") : null;
         if (compass) compassLabel = compass.GetComponent<TMP_Text>();
     }
-    void Start() { ResetView(); }
+    void Start() { SetClueRoomMarker(); ResetView(); }
+    void SetClueRoomMarker()
+    {
+        if (!data || landmarkPins == null || landmarkPositions == null) return;
+        for (int i = 0; i < landmarkPins.Length && i < landmarkPositions.Length; i++)
+        {
+            var pin = landmarkPins[i];
+            if (!pin || pin.name != "Clue C1") continue;
+            // The puzzle occupies the chamber centre; use the same world point
+            // on both the minimap and the paper atlas.
+            landmarkPositions[i] = data.WorldToUV(new Vector3(-102f, 0f, 515.5f));
+            if (pin.Find("Detail label") || landmarkLabels == null) return;
+            TMP_Text template = null;
+            foreach (var label in landmarkLabels) if (label) { template = label; break; }
+            if (!template) return;
+            var detail = Instantiate(template, pin, false);
+            detail.name = "Detail label";
+            detail.text = "CLUE ROOM";
+            var labels = new System.Collections.Generic.List<TMP_Text>(landmarkLabels) { detail };
+            landmarkLabels = labels.ToArray();
+            return;
+        }
+    }
     void OnEnable() { ready = false; }
     void LateUpdate()
     {

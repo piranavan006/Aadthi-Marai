@@ -21,7 +21,7 @@ public sealed class AadthiFallingArch : MonoBehaviour
     readonly Mesh[] rockMeshes=new Mesh[4];
     readonly List<Collider> looseRocks=new List<Collider>();
     Vector3 previousHeroPosition;bool haveHeroPosition;float approachSpeed;
-    float warningUntil;
+    float warningUntil,nextArchScan;
     public bool HasTriggered(int index)=>index>=0 && index<triggered.Length && triggered[index];
     public bool WasHit(int index)=>index>=0 && index<heroHit.Length && heroHit[index];
 
@@ -43,11 +43,15 @@ public sealed class AadthiFallingArch : MonoBehaviour
         if(stoneImpact)stoneImpact.LoadAudioData();
         rumble=CreateRumble();
         collapseSound=CreateCollapseSound();
+        CacheArchStones();
+    }
+    void CacheArchStones()
+    {
         foreach(var renderer in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
         {
-            if(renderer.name!="Walk-through ancient arch stone")continue;
+            if(renderer.name!="Walk-through ancient arch stone" || !renderer.enabled)continue;
             for(int i=0;i<ArchX.Length;i++)
-                if(Mathf.Abs(renderer.transform.position.x-ArchX[i])<.2f && Mathf.Abs(renderer.transform.position.z-ArchZ)<4f)
+                if(!triggered[i] && !arches[i].Contains(renderer.transform) && Mathf.Abs(renderer.transform.position.x-ArchX[i])<.2f && Mathf.Abs(renderer.transform.position.z-ArchZ)<4f)
                 {arches[i].Add(renderer.transform);break;}
         }
     }
@@ -56,6 +60,15 @@ public sealed class AadthiFallingArch : MonoBehaviour
         if(!hero){hero=FindFirstObjectByType<AadthiHeroMovement>();if(hero)health=hero.GetComponent<JungleHealth>();}
         if(!hero || hero.IsDead || hero.UiInputBlocked)return;
         Vector3 p=hero.transform.position;
+        // Runtime-only lists are emptied by a script reload during Play mode.
+        // Rebind nearby intact arches so their event can still start.
+        if(Time.time>=nextArchScan)
+        {
+            for(int i=0;i<ArchX.Length;i++)
+                if(!triggered[i] && arches[i].Count==0 && Mathf.Abs(p.x-ArchX[i])<30f && Mathf.Abs(p.z-ArchZ)<12f)
+                {CacheArchStones();break;}
+            nextArchScan=Time.time+2f;
+        }
         if(haveHeroPosition && Time.deltaTime>0f)
         {
             float dx=Mathf.Abs(p.x-previousHeroPosition.x);

@@ -17,10 +17,13 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     public bool RevealFinished { get; private set; }
 
     const float RiseDistance = 2.8f;
-    const float RiseDuration = 5.2f;
+    const float CollapseEnd = 6.8f, RiseStart = 7.1f, RiseDuration = 9.0f;
     bool showing;
     Vector3 restingPosition;
     float revealTime;
+    bool controlsHeld, previousMovementBlock, previousCameraBlock, floorBroken;
+    AadthiFollowCamera revealCamera;
+    AadthiClueCollapse collapse;
     GameObject revealEffects;
     Light revealLight;
     AudioClip quakeSound;
@@ -36,19 +39,33 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     readonly System.Collections.Generic.List<Transform> rubble = new System.Collections.Generic.List<Transform>();
     readonly System.Collections.Generic.List<Vector3> rubbleOrigins = new System.Collections.Generic.List<Vector3>();
 
+    void OnEnable()
+    {
+        if(!Application.isPlaying)return;
+        TempleGuardianMission.EnsureInstalled();
+        AadthiClueChamberDoor.EnsureInstalled();
+        AadthiPortableTorch.EnsureInstalled();
+    }
     void Start()
     {
+        TempleGuardianMission.EnsureInstalled();
+        AadthiClueChamberDoor.EnsureInstalled();
+        AadthiPortableTorch.EnsureInstalled();
         if (!point) { RevealFinished = true; return; }
         // Hide the old tablet and its readable text; the room's reward is the
-        // first relic fragment, only visible after the stone mechanism is solved.
+        // first relic fragment, only visible after the mural puzzle is solved.
         foreach(var renderer in point.GetComponentsInChildren<Renderer>(true))renderer.enabled=false;
         foreach(var collider in point.GetComponentsInChildren<Collider>(true))collider.enabled=false;
         restingPosition = new Vector3(-99f,1.03f,515.5f);
         point.transform.SetPositionAndRotation(restingPosition,Quaternion.identity);
         CreateFragment();
-        point.message="FIRST FRAGMENT RECOVERED\n\nThe first piece of the ancient relic is yours.";
+        // Keep the reward hidden until the collapse is complete.
+        if(fragmentVisual)fragmentVisual.gameObject.SetActive(false);
+        point.message="முதல் துண்டு கிடைத்தது\n\nபழங்கால மறையின் முதல் துண்டு உங்களிடம் உள்ளது.";
+        if(prompt && !prompt.GetComponent<AadthiMarai.Royal.RoyalIndicText>())prompt.gameObject.AddComponent<AadthiMarai.Royal.RoyalIndicText>();
+        if(noteBody && !noteBody.GetComponent<AadthiMarai.Royal.RoyalIndicText>())noteBody.gameObject.AddComponent<AadthiMarai.Royal.RoyalIndicText>();
         point.enabled = false;
-        point.transform.position = restingPosition - Vector3.up * RiseDistance;
+        point.transform.position = restingPosition;
     }
 
     public bool CanRead()
@@ -81,7 +98,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         UpdateReveal();
         bool reachable = CanRead();
         if (promptPanel) promptPanel.SetActive(reachable && !(map && map.IsOpen));
-        if (prompt) prompt.text = "[G] CLAIM THE FIRST FRAGMENT";
+        if (prompt) prompt.text = "[G] முதல் துண்டை எடுக்கவும்";
         var k = Keyboard.current;
         if (k != null && !(map && map.IsOpen))
         {
@@ -98,29 +115,43 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         {
             Vector3 delta = movement.transform.position - restingPosition;
             delta.y = 0f;
-            var puzzle=FindFirstObjectByType<AadthiClueStonePuzzle>();
+            var puzzle=FindFirstObjectByType<AadthiClueMuralPuzzle>();
             if (!AadthiClueChamberDoor.IsBroken || !puzzle || !puzzle.Solved || delta.sqrMagnitude > 225f || Mathf.Abs(movement.transform.position.y - restingPosition.y) > 5f) return;
             RevealStarted = true;
-            CreateSunEffect();
+            HoldControls();
+            collapse=gameObject.AddComponent<AadthiClueCollapse>();
+            collapse.Begin();
             PlayFloorRumble();
-            CreateRisingDust();
-            CreateFloorBreak();
+            CreateRisingDust(new Vector3(-105f,1.1f,509f));
+            CreateRisingDust(new Vector3(-98f,1.1f,523f));
         }
         revealTime += Time.deltaTime;
-        // The altar faces away from the floor opening. Briefly frame the rise
-        // when the player is idle, while leaving manual movement in control.
-        if(revealTime<1.8f && !movement.HasMovementInput)
+        if(collapse)collapse.SetProgress(revealTime);
+        if(revealTime>=5.5f && !floorBroken)
+        {
+            floorBroken=true;
+            CreateFloorBreak();
+            CreateRisingDust(restingPosition);
+        }
+        if(revealTime>=RiseStart && !revealEffects)
+        {
+            if(fragmentVisual)fragmentVisual.gameObject.SetActive(true);
+            CreateSunEffect();
+        }
+        // Face the opening while the camera is locked against player input.
+        if(revealTime<2.8f)
         {
             var follow=movement.view?movement.view.GetComponent<AadthiFollowCamera>():null;
             if(follow)follow.FaceInteraction(restingPosition-movement.transform.position);
         }
         float t = Mathf.Clamp01(revealTime / RiseDuration);
-        float rise = Mathf.InverseLerp(1.15f, RiseDuration, revealTime);
+        float rise = Mathf.InverseLerp(RiseStart, RiseDuration-.25f, revealTime);
         float ease = rise * rise * (3f - 2f * rise);
-        point.transform.position = restingPosition - Vector3.up * (RiseDistance * (1f - ease));
+        point.transform.position = restingPosition;
+        if(fragmentVisual)fragmentVisual.localScale=Vector3.one*Mathf.Max(.001f,ease);
         for(int i=0;i<rubble.Count;i++)if(rubble[i]) {
             float angle=i*Mathf.PI*2f/Mathf.Max(1,rubble.Count);
-            float fall=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.42f+i*.025f,1.65f+i*.025f,revealTime));
+            float fall=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(5.55f+i*.025f,6.6f+i*.025f,revealTime));
             rubble[i].position=rubbleOrigins[i]+new Vector3(Mathf.Cos(angle)*fall*.16f,-fall*.8f,Mathf.Sin(angle)*fall*.16f);
             rubble[i].rotation=Quaternion.Euler(Mathf.Sin(angle)*fall*20f,0f,-Mathf.Cos(angle)*fall*20f);
             if(fall>=1f)rubble[i].gameObject.SetActive(false);
@@ -134,8 +165,8 @@ public sealed class AadthiMarkedClue : MonoBehaviour
                 Vector3 towardCamera = camera.transform.position - revealEffects.transform.position;
                 if (towardCamera.sqrMagnitude > .01f) revealEffects.transform.rotation = Quaternion.LookRotation(towardCamera, Vector3.up);
             }
-            float envelope = Mathf.Sin(t * Mathf.PI);
-            if (revealLight) revealLight.intensity = Mathf.Lerp(.35f,2.4f,Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.7f,2f,revealTime))) - .9f*Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4f,RiseDuration,revealTime));
+            float envelope = Mathf.Sin(rise * Mathf.PI);
+            if (revealLight) revealLight.intensity = Mathf.Lerp(.15f,2.4f,Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(RiseStart,RiseStart+1.3f,revealTime))) - .9f*Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(RiseDuration-1f,RiseDuration,revealTime));
             if (rays != null)
             {
                 for (int i = 0; i < rays.Length; i++)
@@ -154,25 +185,50 @@ public sealed class AadthiMarkedClue : MonoBehaviour
             point.transform.position = restingPosition;
             RevealFinished = true;
             point.enabled = true;
+            ReleaseControls();
+        }
+    }
+
+    void HoldControls()
+    {
+        if(controlsHeld || !movement)return;
+        previousMovementBlock=movement.UiInputBlocked;
+        revealCamera=movement.view?movement.view.GetComponent<AadthiFollowCamera>():null;
+        previousCameraBlock=revealCamera && revealCamera.UiInputBlocked;
+        movement.UiInputBlocked=true;
+        if(revealCamera)revealCamera.UiInputBlocked=true;
+        controlsHeld=true;
+    }
+    void ReleaseControls()
+    {
+        if(!controlsHeld)return;
+        controlsHeld=false;
+        if(movement && !movement.IsDead)movement.UiInputBlocked=previousMovementBlock;
+        if(revealCamera && movement && !movement.IsDead)
+        {
+            revealCamera.UiInputBlocked=previousCameraBlock;
+            if(!previousCameraBlock && Application.isFocused)revealCamera.CaptureCursor();
         }
     }
 
     void LateUpdate()
     {
-        float shake=RevealStarted && !RevealFinished ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.25f,revealTime))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.1f,2.5f,revealTime))) : 0f;
+        float shake=RevealStarted && !RevealFinished ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.4f,revealTime))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(CollapseEnd-1.3f,CollapseEnd,revealTime))) : 0f;
         var camera=movement && movement.view ? movement.view.GetComponent<Camera>() : Camera.main;
-        // Offset the camera for a clear view of the fragment beyond the hero.
-        // The normal follow camera restores its own position every LateUpdate.
-        if(camera && RevealStarted && !RevealFinished && movement && !movement.IsDead && !movement.HasMovementInput)
+        // Frame the room from its far end; the regular follow camera resumes
+        // as soon as the cinematic releases the controls.
+        if(camera && controlsHeld && movement && !movement.IsDead)
         {
-            float framing = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.35f,1.2f,revealTime)) * (1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4.6f,RiseDuration,revealTime)));
-            camera.transform.position += camera.transform.right * (1.25f * framing);
+            var cameraPosition=new Vector3(-94.3f,4.1f,515.5f);
+            float lookAtFragment=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(CollapseEnd-.3f,RiseStart+1f,revealTime));
+            var focus=Vector3.Lerp(new Vector3(-103f,2.5f,515.5f),restingPosition+Vector3.up*.5f,lookAtFragment);
+            camera.transform.SetPositionAndRotation(cameraPosition,Quaternion.LookRotation(focus-cameraPosition,Vector3.up));
         }
         if(camera && shake>0f && movement && !movement.IsDead)
         {
             float phase=revealTime*21f;
-            camera.transform.position+=camera.transform.right*(Mathf.Sin(phase)*.055f*shake)+camera.transform.up*(Mathf.Sin(phase*1.37f)*.032f*shake);
-            camera.transform.rotation*=Quaternion.Euler(Mathf.Sin(phase*1.13f)*.65f*shake,0f,Mathf.Sin(phase*.9f)*1.1f*shake);
+            camera.transform.position+=camera.transform.right*(Mathf.Sin(phase)*.09f*shake)+camera.transform.up*(Mathf.Sin(phase*1.37f)*.055f*shake);
+            camera.transform.rotation*=Quaternion.Euler(Mathf.Sin(phase*1.13f)*1.0f*shake,0f,Mathf.Sin(phase*.9f)*1.4f*shake);
         }
         if(!movement || !movement.animator || !movement.animator.isHuman || !movement.animator.enabled)return;
         var bones=new[]{HumanBodyBones.Chest,HumanBodyBones.Head};
@@ -283,26 +339,28 @@ public sealed class AadthiMarkedClue : MonoBehaviour
 
     void PlayFloorRumble()
     {
-        if(!revealEffects)return;
-        const int rate=22050;var data=new float[rate*2];var random=new System.Random(4711);float low=0f;
+        const int rate=22050;var data=new float[rate*9];var random=new System.Random(4711);float low=0f;
+        float[] impacts={1.15f,1.95f,2.8f,3.55f,4.4f,5.25f,6.55f,7.3f};
         for(int i=0;i<data.Length;i++)
         {
             float t=(float)i/rate,noise=(float)random.NextDouble()*2f-1f;
-            low+=(noise-low)*.07f;
-            float rumble=Mathf.Clamp01(t*8f)*Mathf.Exp(-t*1.25f);
-            float crack=t>.35f?Mathf.Exp(-(t-.35f)*13f):0f;
-            float impact=t>.95f?Mathf.Exp(-(t-.95f)*9f):0f;
-            data[i]=Mathf.Clamp(low*1.25f*rumble+noise*.32f*crack+Mathf.Sin(t*140f)*.3f*impact,-.95f,.95f);
+            low+=(noise-low)*.055f;
+            float envelope=Mathf.Clamp01(t*2f)*Mathf.Clamp01((8.7f-t)*.8f);
+            float impact=0f;
+            for(int j=0;j<impacts.Length;j++)if(t>=impacts[j])impact+=Mathf.Exp(-(t-impacts[j])*5.5f);
+            data[i]=Mathf.Clamp(low*1.0f*envelope+noise*.21f*impact+Mathf.Sin(t*95f)*.22f*impact,-.9f,.9f);
         }
-        quakeSound=AudioClip.Create("Clue floor cracking",data.Length,1,rate,false);quakeSound.SetData(data,0);
-        var sound=revealEffects.AddComponent<AudioSource>();sound.playOnAwake=false;sound.spatialBlend=.15f;sound.PlayOneShot(quakeSound,.8f);
+        quakeSound=AudioClip.Create("Temple collapse and stone impacts",data.Length,1,rate,false);quakeSound.SetData(data,0);
+        var soundObject=new GameObject("Temple collapse audio");soundObject.transform.SetParent(transform,false);
+        var sound=soundObject.AddComponent<AudioSource>();sound.playOnAwake=false;sound.spatialBlend=0f;sound.PlayOneShot(quakeSound,.8f);
+        Destroy(soundObject,9.5f);
     }
 
-    void CreateRisingDust()
+    void CreateRisingDust(Vector3 position)
     {
         var dust = new GameObject("Dust from rising clue");
         dust.SetActive(false);
-        dust.transform.position = restingPosition + Vector3.up * .15f;
+        dust.transform.position = position + Vector3.up * .15f;
         var particles = dust.AddComponent<ParticleSystem>();
         var main = particles.main;
         main.playOnAwake = false;
@@ -352,6 +410,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     public void CloseNote() { showing = false; }
     void OnDestroy()
     {
+        ReleaseControls();
         foreach(var part in rubble)if(part)Destroy(part.gameObject);
         if(floorOpening)Destroy(floorOpening);foreach(var mesh in floorMeshes)if(mesh)Destroy(mesh);
         if(fragmentMesh)Destroy(fragmentMesh);

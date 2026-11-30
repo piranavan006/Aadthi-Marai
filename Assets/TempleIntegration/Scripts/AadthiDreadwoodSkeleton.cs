@@ -70,14 +70,15 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     static readonly List<AadthiDreadwoodSkeleton> Active=new List<AadthiDreadwoodSkeleton>();
     const float MaximumHealth=75f, AttackDamage=15f;
     AadthiHeroMovement hero;JungleHealth heroHealth;CharacterController motor;
-    Transform figure,torso,head,leftArm,rightArm,leftLeg,rightLeg,leftElbow,rightElbow,leftKnee,rightKnee;
+    Transform figure,torso,head,leftArm,rightArm,leftLeg,rightLeg,leftElbow,rightElbow,leftKnee,rightKnee,leftClaw,rightClaw;
     Canvas healthBarCanvas; RectTransform healthBarFill;
     static Mesh longBoneMesh;
     static Texture2D weatheredBoneTexture;
+    static Material riseDustMaterial;
     static int nextEyeColour;
     Material bone,dark,metal,eyeGlow;
     State state;float stateStarted,nextAttack,health=MaximumHealth,verticalSpeed,hitUntil;
-    bool struck;
+    bool struck,riseStarted;
     public bool IsDead=>state==State.Dead;
     public float Health=>health;
     public bool HasEmerged=>state!=State.Rising;
@@ -86,7 +87,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     {
         hero=target;heroHealth=target?target.GetComponent<JungleHealth>():null;motor=GetComponent<CharacterController>();
         motor.height=1.9f;motor.radius=.27f;motor.center=Vector3.up*.95f;motor.stepOffset=.3f;motor.slopeLimit=50f;
-        BuildFigure();BuildHealthBar();figure.localPosition=Vector3.down*1.8f;state=State.Rising;stateStarted=Time.time+riseDelay;motor.detectCollisions=false;
+        BuildFigure();BuildRiseClaws();BuildHealthBar();figure.localPosition=Vector3.down*1.8f;state=State.Rising;stateStarted=Time.time+riseDelay;motor.detectCollisions=false;
         Active.Add(this);
     }
     void BuildHealthBar()
@@ -170,6 +171,55 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         Vector3 d=b-a;var go=new GameObject(name);go.transform.SetParent(parent,false);go.transform.localPosition=(a+b)*.5f;
         go.transform.localRotation=Quaternion.FromToRotation(Vector3.up,d);go.transform.localScale=new Vector3(width,d.magnitude,width);
         go.AddComponent<MeshFilter>().sharedMesh=LongBoneMesh();go.AddComponent<MeshRenderer>().sharedMaterial=bone;
+    }
+    void BuildRiseClaws()
+    {
+        leftClaw=MakeRiseClaw(-1f);rightClaw=MakeRiseClaw(1f);
+        leftClaw.gameObject.SetActive(false);rightClaw.gameObject.SetActive(false);
+    }
+    Transform MakeRiseClaw(float side)
+    {
+        var claw=Pivot("Hand pushing through earth",transform,new Vector3(.34f*side,-.28f,.25f));
+        Bone("Emerging wrist",claw,new Vector3(0,-.15f,0),new Vector3(0,.08f,0),.065f);
+        Bone("Emerging palm",claw,new Vector3(-.065f,.09f,0),new Vector3(.065f,.09f,0),.045f);
+        for(int i=0;i<4;i++)
+        {
+            float x=(i-1.5f)*.04f;
+            Bone("Emerging finger",claw,new Vector3(x,.09f,0),new Vector3(x,.20f,.055f),.022f);
+        }
+        Bone("Emerging thumb",claw,new Vector3(-.065f*side,.07f,0),new Vector3(-.12f*side,.14f,.05f),.025f);
+        CombineParts(claw);return claw;
+    }
+    void EmitRiseDust()
+    {
+        if(!riseDustMaterial)
+        {
+            var shader=Shader.Find("Universal Render Pipeline/Particles/Unlit");if(!shader)return;
+            var texture=new Texture2D(32,32,TextureFormat.RGBA32,false){name="Soft rising earth dust"};
+            for(int y=0;y<32;y++)for(int x=0;x<32;x++)
+            {
+                float dx=(x-15.5f)/15.5f,dy=(y-15.5f)/15.5f;
+                float alpha=Mathf.Pow(Mathf.Clamp01(1f-Mathf.Sqrt(dx*dx+dy*dy)),1.4f);
+                texture.SetPixel(x,y,new Color(1,1,1,alpha));
+            }
+            texture.Apply();riseDustMaterial=new Material(shader);
+            if(riseDustMaterial.HasProperty("_BaseMap"))riseDustMaterial.SetTexture("_BaseMap",texture);
+            if(riseDustMaterial.HasProperty("_Surface"))riseDustMaterial.SetFloat("_Surface",1f);
+            if(riseDustMaterial.HasProperty("_SrcBlend"))riseDustMaterial.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if(riseDustMaterial.HasProperty("_DstBlend"))riseDustMaterial.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if(riseDustMaterial.HasProperty("_ZWrite"))riseDustMaterial.SetFloat("_ZWrite",0f);
+            riseDustMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");riseDustMaterial.EnableKeyword("_ALPHABLEND_ON");riseDustMaterial.renderQueue=3000;
+        }
+        var obj=new GameObject("Earth disturbed by rising skeleton");obj.transform.position=transform.position+Vector3.up*.08f;
+        obj.transform.rotation=Quaternion.Euler(-90f,0f,0f);
+        var particles=obj.AddComponent<ParticleSystem>();particles.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main=particles.main;main.loop=false;main.startLifetime=new ParticleSystem.MinMaxCurve(.5f,1.2f);
+        main.startSpeed=new ParticleSystem.MinMaxCurve(.4f,1.7f);main.startSize=new ParticleSystem.MinMaxCurve(.12f,.38f);
+        main.startColor=new Color(.38f,.31f,.22f,.48f);main.gravityModifier=.35f;main.maxParticles=24;
+        var emission=particles.emission;emission.enabled=false;
+        var shape=particles.shape;shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=50f;shape.radius=.4f;
+        particles.GetComponent<ParticleSystemRenderer>().sharedMaterial=riseDustMaterial;
+        particles.Emit(18);Destroy(obj,2f);
     }
     void BuildFigure()
     {
@@ -266,10 +316,23 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         if(state==State.Rising)
         {
             if(t<0f)return;
-            float u=Mathf.SmoothStep(0f,1f,Mathf.Clamp01(t/1.6f));figure.localPosition=Vector3.down*(1.8f*(1f-u));
-            torso.localRotation=Quaternion.Euler(30f*(1f-u),0,Mathf.Sin(t*6f)*4f*(1f-u));
-            leftArm.localRotation=Quaternion.Euler(-70f*(1f-u),0,15f);rightArm.localRotation=Quaternion.Euler(-70f*(1f-u),0,-15f);
-            if(t>=1.6f){motor.detectCollisions=true;state=State.Chasing;stateStarted=Time.time;nextAttack=Time.time+1.2f;}return;
+            if(!riseStarted)
+            {
+                riseStarted=true;leftClaw.gameObject.SetActive(true);rightClaw.gameObject.SetActive(true);
+                AadthiEncounterAudio.Play(transform.position,AadthiEncounterAudio.Cue.BoneRise,.6f);EmitRiseDust();
+            }
+            float hands=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.05f,.55f,t));
+            float withdraw=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.65f,2.35f,t));
+            float handY=-.28f+.43f*hands-.5f*withdraw;
+            leftClaw.localPosition=new Vector3(-.34f,handY,.25f);rightClaw.localPosition=new Vector3(.34f,handY,.25f);
+            leftClaw.localRotation=Quaternion.Euler(25f+18f*Mathf.Sin(t*7f),0f,20f);
+            rightClaw.localRotation=Quaternion.Euler(30f+15f*Mathf.Sin(t*7f+1f),0f,-20f);
+            float u=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.30f,2.4f,t));figure.localPosition=Vector3.down*(1.8f*(1f-u));
+            torso.localRotation=Quaternion.Euler(42f*(1f-u),Mathf.Sin(t*4f)*6f*(1f-u),Mathf.Sin(t*6f)*5f*(1f-u));
+            leftArm.localRotation=Quaternion.Euler(-95f*(1f-u),0,15f);rightArm.localRotation=Quaternion.Euler(-85f*(1f-u),0,-15f);
+            leftLeg.localRotation=Quaternion.Euler(38f*(1f-u),0,0);rightLeg.localRotation=Quaternion.Euler(25f*(1f-u),0,0);
+            leftKnee.localRotation=Quaternion.Euler(55f*(1f-u),0,0);rightKnee.localRotation=Quaternion.Euler(42f*(1f-u),0,0);
+            if(t>=2.4f){leftClaw.gameObject.SetActive(false);rightClaw.gameObject.SetActive(false);motor.detectCollisions=true;state=State.Chasing;stateStarted=Time.time;nextAttack=Time.time+1.2f;}return;
         }
         Vector3 delta=hero.transform.position-transform.position;Vector3 flat=Vector3.ProjectOnPlane(delta,Vector3.up);float distance=flat.magnitude;
         if(flat.sqrMagnitude>.02f)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(flat),300f*Time.deltaTime);
@@ -311,6 +374,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     public bool TakeHit(float damage)
     {
         if(IsDead || state==State.Rising || damage<=0f || float.IsNaN(damage))return false;
+        AadthiEncounterAudio.Play(transform.position+Vector3.up,AadthiEncounterAudio.Cue.BoneHit,.8f);
         health=Mathf.Max(0f,health-damage);hitUntil=Time.time+.25f;
         if(healthBarFill)healthBarFill.anchorMax=new Vector2(health/MaximumHealth,1f);
         if(health<=0f && healthBarCanvas)healthBarCanvas.enabled=false;

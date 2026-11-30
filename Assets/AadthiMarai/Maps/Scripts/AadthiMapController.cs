@@ -56,6 +56,7 @@ public sealed class AadthiMapController : MonoBehaviour
     }
     bool CanOpen()
     {
+        if (movement && movement.UiInputBlocked && !IsOpen) return false;
         var cc = movement ? movement.GetComponent<CharacterController>() : null;
         if (!movement || !cc || !cc.isGrounded || movement.IsSliding || movement.IsKatanaBusy)
         {

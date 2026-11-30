@@ -20,17 +20,18 @@ public sealed class AadthiForestRiver : MonoBehaviour
     readonly int[] turns = { 2, 0, 3 };
     readonly int[] solution = { 0, 1, 2 };
     readonly float[] displayTurns = { 180f, 0f, 270f };
-    static readonly string[] Signs = { "WATER", "TREE", "BIRD", "SUN" };
+    static readonly string[] Signs = { "நீர்", "மரம்", "பறவை", "சூரியன்" };
     enum BridgePhase { Puzzle, Lowering, Open, Falling, Resetting }
     BridgePhase phase;
     readonly List<Collider> deckColliders = new List<Collider>();
+    BoxCollider raisedBridgeBarrier;
     Transform wheel, bridge;
     Material stone, wood, iron, gold, water;
     AadthiHeroMovement hero;
     CharacterController motor;
     JungleHealth health;
-    AudioSource mechanismAudio;
-    AudioClip turnSound, bridgeSound;
+    AudioSource mechanismAudio, bridgeMotionAudio;
+    AudioClip turnSound, bridgeSound, bridgeLoweringSound, bridgeLandingSound;
     float bridgeAmount, nextHeroSearch, phaseTime, remainingSeconds;
     int nearby = -1;
     GUIStyle prompt;
@@ -44,6 +45,14 @@ public sealed class AadthiForestRiver : MonoBehaviour
         var go = new GameObject(RootName);
         SceneManager.MoveGameObjectToScene(go, scene);
         go.AddComponent<AadthiForestRiver>();
+    }
+
+    void OnEnable()
+    {
+        // Restore this subscription after a Play Mode script reload so a
+        // subsequent restart rebuilds the river and both map overlays.
+        SceneManager.sceneLoaded -= Install;
+        SceneManager.sceneLoaded += Install;
     }
 
     void Start()
@@ -67,6 +76,8 @@ public sealed class AadthiForestRiver : MonoBehaviour
         CarveChannel();
         BuildRiver();
         BuildBridgeAndWheel();
+        // A raised or moving bridge must never lift the hero.
+        SetDeckCollision(false);
         InstallMapOverlays();
         Physics.SyncTransforms();
     }
@@ -220,6 +231,13 @@ public sealed class AadthiForestRiver : MonoBehaviour
             deckColliders.Add(guardCollider);
         }
         bridge.localRotation = Quaternion.Euler(0, 0, 76);
+        // The deck's moving colliders stay off while raised. A separate,
+        // stationary face stops the hero without lifting them with the deck.
+        var face = new GameObject("Raised bridge collision face");
+        face.transform.SetParent(transform, false);
+        face.transform.localPosition = new Vector3(x - 7.4f, y + 1.8f, CrossingZ);
+        raisedBridgeBarrier = face.AddComponent<BoxCollider>();
+        raisedBridgeBarrier.size = new Vector3(.25f, 3.6f, 3.1f);
         Part("West stone pier", PrimitiveType.Cube, transform, new Vector3(x - 7.3f, y - .3f, CrossingZ), new Vector3(1.4f, .65f, 4.2f), stone);
         Part("East stone pier", PrimitiveType.Cube, transform, new Vector3(x + 7.3f, y - .3f, CrossingZ), new Vector3(1.4f, .65f, 4.2f), stone);
 
@@ -238,7 +256,9 @@ public sealed class AadthiForestRiver : MonoBehaviour
         for (int side = 0; side < 2; side++)
         for (int i = 0; i < 3; i++)
         {
-            float z = CrossingZ - 3f + i * 3f;
+            // Each bank faces the other. Mirror the stone positions so that
+            // while facing the bridge the clue reads 1, 2, 3 from left to right.
+            float z = CrossingZ + (side == 0 ? 3f - i * 3f : -3f + i * 3f);
             var root = Group("Stone flow control " + (i + 1), transform, new Vector3(x + (side == 0 ? -10.2f : 10.2f), y, z));
             Part("Carved stone pedestal", PrimitiveType.Cube, root, new Vector3(0, .35f, 0), new Vector3(1.2f, .7f, 1.2f), stone);
             Part("Fixed golden direction mark", PrimitiveType.Cube, root, new Vector3(0, .73f, .49f), new Vector3(.14f, .10f, .20f), gold, false);
@@ -247,12 +267,7 @@ public sealed class AadthiForestRiver : MonoBehaviour
             for (int glyph = 0; glyph < Signs.Length; glyph++)
             {
                 float angle = -glyph * Mathf.PI * .5f;
-                var label = new GameObject(Signs[glyph] + " symbol", typeof(TextMesh));
-                label.transform.SetParent(dial, false);
-                label.transform.localPosition = new Vector3(Mathf.Sin(angle) * .26f, .135f, Mathf.Cos(angle) * .26f);
-                label.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-                var text = label.GetComponent<TextMesh>(); text.text = Signs[glyph]; text.anchor = TextAnchor.MiddleCenter;
-                text.alignment = TextAlignment.Center; text.fontSize = 30; text.characterSize = .007f; text.color = new Color(1f, .82f, .42f);
+                AadthiTamilGUI.WorldLabel(dial, Signs[glyph], new Vector3(Mathf.Sin(angle) * .26f, .135f, Mathf.Cos(angle) * .26f), Quaternion.Euler(90f, 0f, 0f), new Vector2(.34f,.12f), new Color(1f,.82f,.42f));
             }
             dial.localRotation = Quaternion.Euler(0, displayTurns[i], 0);
         }
@@ -277,6 +292,45 @@ public sealed class AadthiForestRiver : MonoBehaviour
         var source = go.GetComponent<AudioSource>(); source.clip = clip; source.loop = true; source.spatialBlend = 1f; source.minDistance = 10f; source.maxDistance = 70f; source.volume = .55f; source.Play();
         mechanismAudio = source; turnSound = Resources.Load<AudioClip>("GuardianAudio/StoneImpact");
         bridgeSound = Resources.Load<AudioClip>("GuardianAudio/StoneBreak");
+        var movement = new GameObject("Bridge wooden mechanism sound", typeof(AudioSource));
+        movement.transform.SetParent(transform, false);
+        movement.transform.position = new Vector3(RiverX(CrossingZ), 2f, CrossingZ);
+        bridgeMotionAudio = movement.GetComponent<AudioSource>();
+        bridgeMotionAudio.spatialBlend = .75f; bridgeMotionAudio.minDistance = 12f;
+        bridgeMotionAudio.maxDistance = 80f; bridgeMotionAudio.rolloffMode = AudioRolloffMode.Linear;
+        bridgeMotionAudio.volume = .8f; bridgeMotionAudio.playOnAwake = false;
+        bridgeLoweringSound = CreateBridgeSound(false);
+        bridgeLandingSound = CreateBridgeSound(true);
+    }
+
+    static AudioClip CreateBridgeSound(bool landing)
+    {
+        const int rate = 22050;
+        int count = Mathf.RoundToInt(rate * (landing ? .8f : 4f));
+        var samples = new float[count]; var random = new System.Random(landing ? 184 : 126);
+        float low = 0f, grain = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float t = i / (float)rate; float n = (float)random.NextDouble() * 2f - 1f;
+            low += (n - low) * .035f; grain += (n - grain) * .22f;
+            float value;
+            if (landing)
+            {
+                float decay = Mathf.Exp(-t * 7f);
+                value = (low * 1.6f + grain * .5f + Mathf.Sin(2f * Mathf.PI * 65f * t) * .35f) * decay;
+            }
+            else
+            {
+                float cycle = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * .72f * t)), 3f);
+                float creak = Mathf.Sin(2f * Mathf.PI * (83f * t + 5f * Mathf.Sin(t * 1.3f))) * (.025f + cycle * .10f);
+                float clatter = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(2f * Mathf.PI * 3.2f * t)), 12f);
+                float fade = Mathf.Clamp01(Mathf.Min(t / .15f, (4f - t) / .15f));
+                value = (low * .8f + grain * (.10f + .18f * cycle + .15f * clatter) + creak) * fade;
+            }
+            samples[i] = Mathf.Clamp(value, -.9f, .9f);
+        }
+        var clip = AudioClip.Create(landing ? "Wooden bridge landing" : "Wooden bridge lowering", count, 1, rate, false);
+        clip.SetData(samples, 0); return clip;
     }
 
     void InstallMapOverlays()
@@ -298,6 +352,9 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if (hero || Time.time < nextHeroSearch) return;
         nextHeroSearch = Time.time + 1f; hero = FindAnyObjectByType<AadthiHeroMovement>();
         if (!hero) return; motor = hero.GetComponent<CharacterController>(); health = hero.GetComponent<JungleHealth>();
+        var bump = hero.GetComponent<AadthiRaisedBridgeBump>();
+        if (!bump) bump = hero.gameObject.AddComponent<AadthiRaisedBridgeBump>();
+        bump.Initialize(hero, raisedBridgeBarrier);
     }
     void Update()
     {
@@ -313,7 +370,11 @@ public sealed class AadthiForestRiver : MonoBehaviour
             bridgeAmount = Mathf.MoveTowards(bridgeAmount, 1f, Time.deltaTime / 4f);
             bridge.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(76f, 0f, Mathf.SmoothStep(0, 1, bridgeAmount)));
             wheel.Rotate(Vector3.right, 65f * Time.deltaTime, Space.Self);
-            if (bridgeAmount >= 1f) { phase = BridgePhase.Open; remainingSeconds = 15f; }
+            if (bridgeAmount >= 1f)
+            {
+                raisedBridgeBarrier.enabled = false; SetDeckCollision(true); phase = BridgePhase.Open; remainingSeconds = 15f;
+                if (bridgeMotionAudio && bridgeLandingSound) bridgeMotionAudio.PlayOneShot(bridgeLandingSound);
+            }
         }
         else if (phase == BridgePhase.Open)
         {
@@ -321,16 +382,15 @@ public sealed class AadthiForestRiver : MonoBehaviour
             remainingSeconds = Mathf.Max(0f, remainingSeconds - Time.deltaTime);
             if (remainingSeconds <= 0f)
             {
+                SetDeckCollision(false);
                 phase = BridgePhase.Falling; phaseTime = 0f;
-                if (mechanismAudio && bridgeSound) mechanismAudio.PlayOneShot(bridgeSound, .7f);
+                AadthiEncounterAudio.Play(bridge.position,AadthiEncounterAudio.Cue.WoodBreak,.9f);
             }
         }
         else if (phase == BridgePhase.Falling)
         {
             phaseTime += Time.deltaTime;
             bridge.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(0f, -82f, Mathf.SmoothStep(0f, 1f, phaseTime / 1.3f)));
-            // As the deck tips away, stop carrying the character on its moving colliders.
-            if (phaseTime >= .35f) SetDeckCollision(false);
             if (phaseTime >= 1.3f) { phase = BridgePhase.Resetting; phaseTime = 0f; }
         }
         else if (phase == BridgePhase.Resetting)
@@ -340,9 +400,12 @@ public sealed class AadthiForestRiver : MonoBehaviour
             if (phaseTime >= 4f)
             {
                 bridgeAmount = 0f; turns[0] = 2; turns[1] = 0; turns[2] = 3;
-                SetDeckCollision(true); phase = BridgePhase.Puzzle;
+                phase = BridgePhase.Puzzle;
             }
         }
+        // Don't create a barrier inside a hero standing at the hinge.
+        if (phase == BridgePhase.Puzzle && raisedBridgeBarrier && !raisedBridgeBarrier.enabled &&
+            !raisedBridgeBarrier.bounds.Intersects(motor.bounds)) raisedBridgeBarrier.enabled = true;
         nearby = -1; float best = 2.5f * 2.5f;
         if (phase == BridgePhase.Puzzle && !hero.UiInputBlocked)
         {
@@ -368,10 +431,11 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if (phase != BridgePhase.Puzzle || i < 0 || i >= controls.Count) return;
         int dial = i % 3;
         turns[dial] = (turns[dial] + 1) % 4;
-        if (mechanismAudio && turnSound) mechanismAudio.PlayOneShot(turnSound, .35f);
+        AadthiEncounterAudio.Play(controls[i].position,AadthiEncounterAudio.Cue.StoneTurn,.75f);
         if (turns[0] == solution[0] && turns[1] == solution[1] && turns[2] == solution[2])
         {
             phase = BridgePhase.Lowering; nearby = -1;
+            if (bridgeMotionAudio && bridgeLoweringSound) { bridgeMotionAudio.clip = bridgeLoweringSound; bridgeMotionAudio.Play(); }
         }
     }
     public bool IsSolved => phase != BridgePhase.Puzzle;
@@ -388,16 +452,32 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if (phase == BridgePhase.Puzzle && nearby >= 0)
         {
             int dial = nearby % 3;
-            GUI.Box(new Rect(Screen.width * .5f - 300, Screen.height * .70f, 600, 80),
-                "P  •  TURN STONE " + (dial + 1) + "    [ " + Signs[turns[dial]] + " ]\n" +
-                "The first has no roots, yet feeds them. The next grows from earth.\nThe last leaves earth behind; the watcher of day is no step.", prompt);
+            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 330, Screen.height * .70f, 660, 105),
+                "P  •  கல்லைத் திருப்பு " + (dial + 1) + "    [ " + Signs[turns[dial]] + " ]\n" +
+                "முதலாவதற்கு வேரில்லை; ஆனால் வேர்களுக்கு உணவளிக்கும். அடுத்தது மண்ணில் வளரும்.\nகடைசியானது மண்ணை விட்டுப் பறக்கும்; பகலைக் காப்பது வரிசையில் இல்லை.", 17);
         }
         else if (phase == BridgePhase.Open && Mathf.Abs(hero.transform.position.x - RiverX(CrossingZ)) < 25f && Mathf.Abs(hero.transform.position.z - CrossingZ) < 15f)
-            GUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "CROSS THE BRIDGE  •  " + Mathf.CeilToInt(remainingSeconds) + "s", prompt);
+            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "பாலத்தைக் கடக்கவும்  •  " + Mathf.CeilToInt(remainingSeconds) + " வினாடிகள்");
         else if (phase == BridgePhase.Falling && Mathf.Abs(hero.transform.position.x - RiverX(CrossingZ)) < 25f)
-            GUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "THE BRIDGE IS FALLING!", prompt);
+            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "பாலம் விழுகிறது!");
     }
-    void OnDestroy() { foreach (var data in runtimeTerrains) if (data) Destroy(data); foreach (var mesh in runtimeMeshes) if (mesh) Destroy(mesh); }
+    void OnDestroy() { foreach (var data in runtimeTerrains) if (data) Destroy(data); foreach (var mesh in runtimeMeshes) if (mesh) Destroy(mesh); if (bridgeLoweringSound) Destroy(bridgeLoweringSound); if (bridgeLandingSound) Destroy(bridgeLandingSound); }
+}
+
+// React only to the fixed raised-bridge face, never to the moving deck.
+public sealed class AadthiRaisedBridgeBump : MonoBehaviour
+{
+    AadthiHeroMovement hero;
+    Collider bridgeFace;
+    float nextBump;
+    public void Initialize(AadthiHeroMovement player, Collider face) { hero = player; bridgeFace = face; }
+    void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (!hero || !bridgeFace || hit.collider != bridgeFace || Time.time < nextBump ||
+            hit.moveLength < .015f || Vector3.Dot(hit.moveDirection, hit.normal) > -.3f) return;
+        nextBump = Time.time + .8f;
+        hero.ApplyBearImpact(hit.normal);
+    }
 }
 
 public sealed class AadthiForestRiverMap : MaskableGraphic

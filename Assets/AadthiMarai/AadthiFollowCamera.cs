@@ -43,6 +43,60 @@ public class AadthiFollowCamera : MonoBehaviour
     private float verticalVelocity,verticalGoal,currentDistance,distanceVelocity;
     private CharacterController targetController;
     private AadthiHeroMovement targetMovement;
+    private Renderer[] hiddenRenderers;
+    private bool[] previousForceRenderingOff;
+    private bool heroHiddenForCamera;
+    private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
+
+    float ClearDistance(Vector3 focus, Quaternion rotation)
+    {
+        Vector3 backwards = -(rotation * Vector3.forward);
+        float clear = distance;
+        foreach (var hit in Physics.SphereCastAll(focus, collisionRadius, backwards, distance,
+                                                 obstructionLayers, QueryTriggerInteraction.Ignore))
+        {
+            if (!hit.transform || hit.transform == target || hit.transform.IsChildOf(target)) continue;
+            clear = Mathf.Min(clear, Mathf.Max(.25f, hit.distance - .05f));
+        }
+        // Sphere casts do not report geometry if their origin begins inside
+        // an existing mesh. Near the chamber, reject camera endpoints that
+        // are embedded in a pillar or wall and allow the orbit search to find
+        // a clear view. The hero and trigger volumes are never obstructions.
+        Vector3 t=target.position;
+        if(t.x>-117f && t.x<-89f && t.z>503f && t.z<528f)
+        {
+            while(clear>.30f && CameraOverlapsGeometry(focus+backwards*clear))
+                clear-=.15f;
+        }
+        return Mathf.Max(.25f,clear);
+    }
+
+    bool CameraOverlapsGeometry(Vector3 position)
+    {
+        foreach(var hit in Physics.OverlapSphere(position,collisionRadius,obstructionLayers,QueryTriggerInteraction.Ignore))
+            if(hit && hit.transform!=target && !hit.transform.IsChildOf(target))return true;
+        return false;
+    }
+
+    void HideHeroForCloseCamera(bool hide)
+    {
+        if (hide == heroHiddenForCamera) return;
+        if (hide)
+        {
+            hiddenRenderers = target.GetComponentsInChildren<Renderer>(true);
+            previousForceRenderingOff = new bool[hiddenRenderers.Length];
+            for (int i = 0; i < hiddenRenderers.Length; i++)
+            {
+                if (!hiddenRenderers[i]) continue;
+                previousForceRenderingOff[i] = hiddenRenderers[i].forceRenderingOff;
+                hiddenRenderers[i].forceRenderingOff = true;
+            }
+        }
+        else if (hiddenRenderers != null)
+            for (int i = 0; i < hiddenRenderers.Length; i++)
+                if (hiddenRenderers[i]) hiddenRenderers[i].forceRenderingOff = previousForceRenderingOff[i];
+        heroHiddenForCamera = hide;
+    }
 
     private Vector3 FocusPoint => target.position + Vector3.up * (targetHeight * Mathf.Abs(target.lossyScale.y));
 
@@ -67,6 +121,14 @@ public class AadthiFollowCamera : MonoBehaviour
         targetMovement=target.GetComponent<AadthiHeroMovement>();
         initialized = true;
         initializedOnce = true;
+    }
+
+    // Entering a connected interior resets the orbit to face the passage.
+    public void AlignAfterTeleport(float facingYaw)
+    {
+        if(!target)return;
+        InitializeOrbit();yaw=Mathf.Repeat(facingYaw,360f);smoothedFocus=FocusPoint;
+        followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;
     }
 
     bool GameHasFocus()
@@ -168,22 +230,32 @@ public class AadthiFollowCamera : MonoBehaviour
             smoothedFocus.y=Mathf.SmoothDamp(smoothedFocus.y,verticalGoal,ref verticalVelocity,
                                            grounded?verticalSmoothTime:.10f,Mathf.Infinity,dt);
         }
+        // Keep the cast anchored near the hero after a sudden change of height.
+        if (Vector3.Distance(smoothedFocus, focus) > .75f)
+            smoothedFocus = Vector3.MoveTowards(focus, smoothedFocus, .75f);
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
-        Vector3 backwards = -(rotation * Vector3.forward);
-        float visibleDistance = distance;
-        // Ignore the player's own collider and triggers when avoiding obstructions.
-        foreach (var hit in Physics.SphereCastAll(smoothedFocus, collisionRadius, backwards,
-                                                 distance, obstructionLayers,
-                                                 QueryTriggerInteraction.Ignore))
+        float visibleDistance = ClearDistance(smoothedFocus, rotation);
+        const float bodyClearance = 1.8f;
+        if (visibleDistance < bodyClearance)
         {
-            if (hit.transform == target || hit.transform.IsChildOf(target)) continue;
-            visibleDistance = Mathf.Min(visibleDistance, Mathf.Max(0.25f, hit.distance - 0.05f));
+            // Try another view around the hero before moving inside them.
+            float best = visibleDistance;
+            foreach (float angle in AvoidanceAngles)
+            {
+                Quaternion candidate = Quaternion.Euler(pitch, yaw + angle, 0f);
+                float clear = ClearDistance(smoothedFocus, candidate);
+                if (clear > best) { best = clear; rotation = candidate; }
+                if (clear >= bodyClearance) break;
+            }
+            visibleDistance = best;
         }
-        // Pull in immediately for safety, then ease back out instead of snapping
-        // whenever a trunk/terrain edge leaves the obstruction cast.
         if(visibleDistance<currentDistance){currentDistance=visibleDistance;distanceVelocity=0;}
         else currentDistance=Mathf.SmoothDamp(currentDistance,visibleDistance,ref distanceVelocity,
                                               obstructionReturnTime,Mathf.Infinity,dt);
+        if (visibleDistance >= bodyClearance) currentDistance = Mathf.Max(bodyClearance, currentDistance);
+        // If completely enclosed, don't render the inside of the character.
+        HideHeroForCloseCamera(currentDistance < 1.25f);
+        Vector3 backwards = -(rotation * Vector3.forward);
         transform.SetPositionAndRotation(smoothedFocus + backwards * currentDistance, rotation);
     }
 
@@ -202,6 +274,7 @@ public class AadthiFollowCamera : MonoBehaviour
 
     void OnDisable()
     {
+        HideHeroForCloseCamera(false);
         if (ownsCursor) ReleaseCursor();
     }
 }
