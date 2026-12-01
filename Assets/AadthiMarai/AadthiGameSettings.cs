@@ -18,9 +18,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
     GameObject canvasObject, menu, confirm, restartNotice, controlsPanel;
     UnityEngine.UI.ScrollRect controlsScroll;
     TMPro.TMP_Text volumeValue, musicValue;
-    GameObject canvasObject, menu, confirm, gearObject, restartNotice, controlsPanel;
-    UnityEngine.UI.ScrollRect controlsScroll;
-    TMPro.TMP_Text stopLabel, volumeValue, musicValue;
     UnityEngine.UI.Slider volumeSlider, musicSlider;
     public static bool MenuVisible { get; private set; }
     UnityEngine.UI.Button closeButton;
@@ -181,11 +178,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
         var canvas=canvasObject.GetComponent<Canvas>(); canvas.renderMode=RenderMode.ScreenSpaceOverlay; canvas.sortingOrder=250;
         var scaler=canvasObject.GetComponent<UnityEngine.UI.CanvasScaler>(); scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize; scaler.referenceResolution=new Vector2(1920,1080); scaler.matchWidthOrHeight=.5f;
         var root=canvasObject.transform;
-        var gear=CreateButton(root,"SettingsButton","",new Vector2(1,1),new Vector2(-46,-46),new Vector2(62,62),OpenMenu);
-        gearObject=gear.gameObject;
-        gearSprite=MakeGear();
-        var icon=Panel(gear.transform,"SettingsIcon",Color.white,new Vector2(.5f,.5f),Vector2.zero,new Vector2(32,32));
-        icon.GetComponent<UnityEngine.UI.Image>().sprite=gearSprite;
         var menuRect=Panel(root,"SettingsPanel",Background,new Vector2(1,1),new Vector2(-16,-88),new Vector2(314,550));
         menu=menuRect.gameObject;
         Panel(menuRect,"GoldRule",Accent,new Vector2(.5f,1),new Vector2(0,-2),new Vector2(314,3));
@@ -206,7 +198,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
         CreateButton(menuRect,"ControlsButton","CONTROLS",new Vector2(.5f,1),new Vector2(0,-367),new Vector2(264,50),OpenControls);
         CreateButton(menuRect,"ExitButton","EXIT",new Vector2(.5f,1),new Vector2(0,-432),new Vector2(264,50),AskExit);
         Label(menuRect,"Help","ESC  ·  RESUME GAME",new Vector2(.5f,0),new Vector2(0,22),new Vector2(250,20),14,TextAlignmentOptions.Center);
-        Label(menuRect,"Help","ESC  ·  CLOSE MENU",new Vector2(.5f,0),new Vector2(0,22),new Vector2(250,20),14,TextAlignmentOptions.Center);
         menu.SetActive(false);
         BuildControls(root);
         var overlay=Panel(root,"ExitConfirmation",new Color(0,0,0,.72f),new Vector2(.5f,.5f),Vector2.zero,Vector2.zero);

@@ -57,8 +57,6 @@ public sealed class AadthiMedkit : MonoBehaviour
         HasBridgeClue = true;
         clueUntil = 0f;
         ShowMessage("2 மருத்துவப் பெட்டிகளும் பாலத்தின் பழங்காலக் குறிப்பும் சேகரிக்கப்பட்டன  •  C: குறிப்பு");
-        clueUntil = Time.unscaledTime + 11f;
-        ShowMessage("2 மருத்துவப் பெட்டிகள் + பாலத்தின் பழங்காலக் குறிப்பு  •  Q: சிகிச்சை  •  C: குறிப்பு");
     }
 
     public bool TryUse()

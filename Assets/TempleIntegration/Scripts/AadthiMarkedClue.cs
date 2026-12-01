@@ -31,7 +31,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     Vector3 heldHeroPosition;
     Quaternion heldHeroRotation;
     float rewardRiseTime;
-    bool controlsHeld, previousMovementBlock, previousCameraBlock, floorBroken;
     AadthiFollowCamera revealCamera;
     AadthiClueCollapse collapse;
     GameObject revealEffects;
@@ -71,7 +70,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         // Keep the reward hidden until the collapse is complete.
         if(fragmentVisual)fragmentVisual.gameObject.SetActive(false);
         point.message="முடிவிலாச் சாவி — முதல் துண்டு\n\nமறையை அறிந்தாய்; முழு மரபை அல்ல.";
-        point.message="முதல் துண்டு கிடைத்தது\n\nபழங்கால மறையின் முதல் துண்டு உங்களிடம் உள்ளது.";
         if(prompt && !prompt.GetComponent<AadthiMarai.Royal.RoyalIndicText>())prompt.gameObject.AddComponent<AadthiMarai.Royal.RoyalIndicText>();
         if(noteBody && !noteBody.GetComponent<AadthiMarai.Royal.RoyalIndicText>())noteBody.gameObject.AddComponent<AadthiMarai.Royal.RoyalIndicText>();
         point.enabled = false;
@@ -181,10 +179,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         if (!RevealStarted)
         {
             if (!Recorded || !AadthiClueChamberDoor.IsBroken) return;
-            Vector3 delta = movement.transform.position - restingPosition;
-            delta.y = 0f;
-            var puzzle=FindFirstObjectByType<AadthiClueMuralPuzzle>();
-            if (!AadthiClueChamberDoor.IsBroken || !puzzle || !puzzle.Solved || delta.sqrMagnitude > 225f || Mathf.Abs(movement.transform.position.y - restingPosition.y) > 5f) return;
             RevealStarted = true;
             HoldControls();
             collapse=gameObject.AddComponent<AadthiClueCollapse>();
@@ -196,19 +190,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         revealTime += Time.deltaTime;
         if(collapse)collapse.SetProgress(revealTime);
         if(revealTime>=5.5f && !roomCollapsed)
-        if(revealTime>=5.5f && !floorBroken)
-        {
-            floorBroken=true;
-            CreateFloorBreak();
-            CreateRisingDust(restingPosition);
-        }
-        if(revealTime>=RiseStart && !revealEffects)
-        {
-            if(fragmentVisual)fragmentVisual.gameObject.SetActive(true);
-            CreateSunEffect();
-        }
-        // Face the opening while the camera is locked against player input.
-        if(revealTime<2.8f)
         {
             roomCollapsed=true;
             CollapseUpperChamber();
@@ -218,15 +199,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         float rise = Mathf.InverseLerp(RiseStart, RiseDuration-.25f, revealTime);
         float ease = rise * rise * (3f - 2f * rise);
         point.transform.position = restingPosition + Vector3.up * .45f;
-        point.transform.position = restingPosition;
-        if(fragmentVisual)fragmentVisual.localScale=Vector3.one*Mathf.Max(.001f,ease);
-        for(int i=0;i<rubble.Count;i++)if(rubble[i]) {
-            float angle=i*Mathf.PI*2f/Mathf.Max(1,rubble.Count);
-            float fall=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(5.55f+i*.025f,6.6f+i*.025f,revealTime));
-            rubble[i].position=rubbleOrigins[i]+new Vector3(Mathf.Cos(angle)*fall*.16f,-fall*.8f,Mathf.Sin(angle)*fall*.16f);
-            rubble[i].rotation=Quaternion.Euler(Mathf.Sin(angle)*fall*20f,0f,-Mathf.Cos(angle)*fall*20f);
-            if(fall>=1f)rubble[i].gameObject.SetActive(false);
-        }
         if (revealEffects)
         {
             revealEffects.transform.position = Vector3.Lerp(restingPosition+Vector3.up*.18f,point.FocusPosition,Mathf.Clamp01(rise*2f));
@@ -257,30 +229,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
             RevealFinished = true;
             point.enabled = false;
             ReleaseControls();
-            point.enabled = true;
-            ReleaseControls();
-        }
-    }
-
-    void HoldControls()
-    {
-        if(controlsHeld || !movement)return;
-        previousMovementBlock=movement.UiInputBlocked;
-        revealCamera=movement.view?movement.view.GetComponent<AadthiFollowCamera>():null;
-        previousCameraBlock=revealCamera && revealCamera.UiInputBlocked;
-        movement.UiInputBlocked=true;
-        if(revealCamera)revealCamera.UiInputBlocked=true;
-        controlsHeld=true;
-    }
-    void ReleaseControls()
-    {
-        if(!controlsHeld)return;
-        controlsHeld=false;
-        if(movement && !movement.IsDead)movement.UiInputBlocked=previousMovementBlock;
-        if(revealCamera && movement && !movement.IsDead)
-        {
-            revealCamera.UiInputBlocked=previousCameraBlock;
-            if(!previousCameraBlock && Application.isFocused)revealCamera.CaptureCursor();
         }
     }
 
@@ -330,16 +278,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         {
             revealCamera.UiInputBlocked=previousCameraBlock;
             if(!previousCameraBlock && Application.isFocused)revealCamera.CaptureCursor();
-        float shake=RevealStarted && !RevealFinished ? Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.4f,revealTime))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(CollapseEnd-1.3f,CollapseEnd,revealTime))) : 0f;
-        var camera=movement && movement.view ? movement.view.GetComponent<Camera>() : Camera.main;
-        // Frame the room from its far end; the regular follow camera resumes
-        // as soon as the cinematic releases the controls.
-        if(camera && controlsHeld && movement && !movement.IsDead)
-        {
-            var cameraPosition=new Vector3(-94.3f,4.1f,515.5f);
-            float lookAtFragment=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(CollapseEnd-.3f,RiseStart+1f,revealTime));
-            var focus=Vector3.Lerp(new Vector3(-103f,2.5f,515.5f),restingPosition+Vector3.up*.5f,lookAtFragment);
-            camera.transform.SetPositionAndRotation(cameraPosition,Quaternion.LookRotation(focus-cameraPosition,Vector3.up));
         }
     }
 
@@ -554,8 +492,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
         ReleaseControls();
         foreach(var r in hiddenArchitecture)if(r)r.enabled=true;
         foreach(var c in hiddenColliders)if(c)c.enabled=true;
-        foreach(var part in rubble)if(part)Destroy(part.gameObject);
-        if(floorOpening)Destroy(floorOpening);foreach(var mesh in floorMeshes)if(mesh)Destroy(mesh);
         if(fragmentMesh)Destroy(fragmentMesh);
         if(fragmentMaterial)Destroy(fragmentMaterial);if(runeMaterial)Destroy(runeMaterial);
         if(revealEffects)Destroy(revealEffects);if(rayMaterial)Destroy(rayMaterial);if(quakeSound)Destroy(quakeSound);

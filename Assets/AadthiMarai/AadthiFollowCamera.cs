@@ -69,7 +69,6 @@ public class AadthiFollowCamera : MonoBehaviour
     private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
     private static readonly float[] ChamberAngles = { 25f, -25f, 50f, -50f, 80f, -80f };
     private static readonly float[] ChamberEmergencyAngles = { 110f, -110f, 145f, -145f, 180f };
-    private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
 
     float ClearDistance(Vector3 focus, Quaternion rotation)
     {
@@ -152,7 +151,6 @@ public class AadthiFollowCamera : MonoBehaviour
         if(!target)return;
         InitializeOrbit();yaw=Mathf.Repeat(facingYaw,360f);smoothedFocus=FocusPoint;
         followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;chamberAvoidance=0f;hasChamberViewYaw=false;
-        followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;
     }
 
     bool GameHasFocus()
@@ -321,8 +319,6 @@ public class AadthiFollowCamera : MonoBehaviour
         else { chamberAvoidance=0f;hasChamberViewYaw=false; }
         if (visibleDistance < bodyClearance && !inClueChamber)
         {
-        if (visibleDistance < bodyClearance)
-        {
             // Try another view around the hero before moving inside them.
             float best = visibleDistance;
             foreach (float angle in AvoidanceAngles)
@@ -340,7 +336,6 @@ public class AadthiFollowCamera : MonoBehaviour
         if (visibleDistance >= bodyClearance) currentDistance = Mathf.Max(bodyClearance, currentDistance);
         // If completely enclosed, don't render the inside of the character.
         HideHeroForCloseCamera(!inClueChamber && currentDistance < 1.25f);
-        HideHeroForCloseCamera(currentDistance < 1.25f);
         Vector3 backwards = -(rotation * Vector3.forward);
         transform.SetPositionAndRotation(smoothedFocus + backwards * currentDistance, rotation);
     }

@@ -230,7 +230,6 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 ? "உடைந்த பாலம்: C அழுத்திக் குறிப்பைப் படித்து, F அழுத்திச் சக்கரங்களைத் திருப்பவும்."
                 : "உடைந்த பாலம்: எலும்புக்கூடுகளிடமிருந்து குறிப்பைப் பெற்று, F அழுத்திச் சக்கரங்களைத் திருப்பவும்.", 8);
         }
-        { progress.DiscoverShrine(); Notify("உடைந்த பாலம்: கரடியிடமுள்ள பழங்காலக் குறிப்பைக் கண்டுபிடித்து, F அழுத்திச் சக்கரங்களைத் திருப்பவும்.", 8); }
         UpdateBridge();
         bool nearTemple = Horizontal(pos, entrance.transform.position) < 15f;
         if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.FindTempleKey && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
@@ -379,7 +378,6 @@ public sealed class TempleGuardianMission : MonoBehaviour
         int candidate = -1; float distance = 3.5f;
         for (int i=0;i<2;i++) if (health[i] > 0 && Time.time >= nextAttack[i]) { float d = GuardianDistance(i,hero.transform.position); if (d < distance) { distance=d; candidate=i; } }
         if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; swingSoundPlayed=false; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); AadthiEncounterAudio.Play(statues[candidate].bounds.center, AadthiEncounterAudio.Cue.StoneTurn, .45f); ShowSlamWarning(); Notify("காவலன் தாக்குகிறான் — விலகுங்கள்!", 1f); }
-        if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); GuardianStoneAudio.Play(statues[candidate].transform, GuardianStoneAudio.Cue.Windup); ShowSlamWarning(); Notify("காவலன் தாக்குகிறான் — விலகுங்கள்!", 1f); }
     }
     void AttachGuardianDetails()
     {
