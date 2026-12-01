@@ -16,12 +16,13 @@ public sealed class AadthiClueCollapse : MonoBehaviour
         public Vector3 pivot;
         public Transform transform;
         public Mesh mesh;
+        public Collider settledCollider;
         public int column, section;
     }
     readonly List<Fragment> fragments=new List<Fragment>();
     sealed class Sconce { public Transform root; public Vector3 origin; public int column; public bool portable; }
     readonly List<Sconce> sconces=new List<Sconce>();
-    sealed class RoomPiece { public Transform root; public Vector3 start, end; public Quaternion endRotation; public float begins, duration; }
+    sealed class RoomPiece { public Transform root; public Vector3 start, end; public Quaternion endRotation; public float begins, duration; public Collider settledCollider; }
     readonly List<RoomPiece> roomPieces=new List<RoomPiece>();
     readonly List<Transform> supports=new List<Transform>();
     readonly List<Vector3> supportPositions=new List<Vector3>();
@@ -32,6 +33,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
     MeshCollider sourceCollider;
     Mesh originalMesh, cutMesh;
     bool swapped;
+    readonly List<Collider> waitingForClearance=new List<Collider>();
     static readonly float[] ColumnsX={-109f,-105.5f,-102f,-98.5f,-95f};
 
     public void Begin()
@@ -140,7 +142,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
         // Pieces settle at the room edge, away from the reward and main route.
         for(int x=0;x<4;x++)for(int z=0;z<4;z++)
         {
-            bool falling=(x+z)%2==0;
+            bool falling=true;
             var go=GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name=falling?"Falling broken ceiling stone":"Surviving cracked ceiling panel";
             go.transform.SetParent(transform,true);
@@ -194,6 +196,10 @@ public sealed class AadthiClueCollapse : MonoBehaviour
             float fall=SettlingFall(u);
             piece.root.position=Vector3.Lerp(piece.start,piece.end,fall);
             piece.root.rotation=Quaternion.Slerp(Quaternion.identity,piece.endRotation,fall);
+            if(u>=1f && !piece.settledCollider){
+                piece.settledCollider=piece.root.gameObject.AddComponent<BoxCollider>();
+                QueueWhenClear(piece.settledCollider);
+            }
         }
         for(int i=0;i<supports.Count;i++)
         {
@@ -217,14 +223,17 @@ public sealed class AadthiClueCollapse : MonoBehaviour
         for(int i=0;i<10;i++)
         {
             float z=i<5?509.4f:523.7f;
-            if(Mathf.Abs(centre.x-ColumnsX[i%5])<1.3f && Mathf.Abs(centre.z-z)<1.3f)return i;
+            // Include the wide decorative lip of the original pillar. Leaving
+            // it in the batched hall mesh makes a black spiked shape float
+            // where the column used to stand after the room collapses.
+            if(Mathf.Abs(centre.x-ColumnsX[i%5])<1.7f && Mathf.Abs(centre.z-z)<1.7f)return i;
         }
         return -1;
     }
     static bool InFootprint(Vector3 p,int column)
     {
         float z=column<5?509.4f:523.7f;
-        return Mathf.Abs(p.x-ColumnsX[column%5])<1.5f && Mathf.Abs(p.z-z)<1.5f;
+        return Mathf.Abs(p.x-ColumnsX[column%5])<1.9f && Mathf.Abs(p.z-z)<1.9f;
     }
     static void AddVertex(Fragment part,int sub,int index,Vector3 world,Vector3[] normals,Vector2[] uv,Matrix4x4 normalMatrix)
     {
@@ -260,6 +269,11 @@ public sealed class AadthiClueCollapse : MonoBehaviour
             float angle=direction*(78f+(part.column%3)*5f)*fall;
             part.transform.rotation=Quaternion.AngleAxis(angle,Vector3.forward)*Quaternion.AngleAxis(side*6f*fall,Vector3.right);
             part.transform.position=part.pivot+new Vector3(-direction*.3f*fall,-(part.pivot.y-1.1f)*fall,side*.1f*fall);
+            if(u>=1f && !part.settledCollider){
+                var collider=part.transform.gameObject.AddComponent<MeshCollider>();
+                collider.sharedMesh=part.mesh;part.settledCollider=collider;
+                QueueWhenClear(collider);
+            }
         }
         foreach(var sconce in sconces)
         {
@@ -271,6 +285,25 @@ public sealed class AadthiClueCollapse : MonoBehaviour
             Quaternion rotation=Quaternion.AngleAxis(side*80f*fall,Vector3.right);
             sconce.root.SetPositionAndRotation(sconce.origin+offset,rotation);
             if(sconce.portable && portableTorch)portableTorch.SetSconceCollapse(offset,rotation);
+        }
+    }
+    void QueueWhenClear(Collider collider)
+    {
+        collider.enabled=false;
+        waitingForClearance.Add(collider);
+    }
+    void Update()
+    {
+        if(waitingForClearance.Count==0)return;
+        var hero=FindAnyObjectByType<AadthiHeroMovement>();
+        var controller=hero?hero.GetComponent<CharacterController>():null;
+        for(int i=waitingForClearance.Count-1;i>=0;i--){
+            var collider=waitingForClearance[i];
+            if(!collider){waitingForClearance.RemoveAt(i);continue;}
+            var visual=collider.GetComponent<Renderer>();
+            // Never switch on a solid inside the player during the cinematic.
+            if(controller && controller.enabled && visual && visual.bounds.Intersects(controller.bounds))continue;
+            collider.enabled=true;waitingForClearance.RemoveAt(i);
         }
     }
     void OnDestroy()

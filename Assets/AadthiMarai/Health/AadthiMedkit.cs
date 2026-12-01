@@ -34,21 +34,29 @@ public sealed class AadthiMedkit : MonoBehaviour
         hero = GetComponent<AadthiHeroMovement>();
     }
 
-    public static void DropFromBear(Transform bear, AadthiHeroMovement player)
+    public void RestoreCheckpoint(int count,bool hasBridgeClue)
     {
-        if (!bear || !player || !player.GetComponent<JungleHealth>()) return;
+        Count=Mathf.Clamp(count,0,999);HasBridgeClue=hasBridgeClue;
+    }
+    public static AadthiMedkitPickup DropFromBear(Transform bear, AadthiHeroMovement player)
+        => DropFromEncounter(bear, player);
+
+    public static AadthiMedkitPickup DropFromEncounter(Transform source, AadthiHeroMovement player)
+    {
+        if (!source || !player || !player.GetComponent<JungleHealth>()) return null;
         var inventory = player.GetComponent<AadthiMedkit>();
         if (!inventory) inventory = player.gameObject.AddComponent<AadthiMedkit>();
-        var drop = new GameObject("Bear Medkit Pickup").AddComponent<AadthiMedkitPickup>();
-        drop.Initialize(bear, inventory);
+        var drop = new GameObject("Encounter supplies and bridge clue").AddComponent<AadthiMedkitPickup>();
+        drop.Initialize(source, inventory);
+        return drop;
     }
 
     public void Collect()
     {
         Count += 2;
         HasBridgeClue = true;
-        clueUntil = Time.unscaledTime + 11f;
-        ShowMessage("2 மருத்துவப் பெட்டிகள் + பாலத்தின் பழங்காலக் குறிப்பு  •  Q: சிகிச்சை  •  C: குறிப்பு");
+        clueUntil = 0f;
+        ShowMessage("2 மருத்துவப் பெட்டிகளும் பாலத்தின் பழங்காலக் குறிப்பும் சேகரிக்கப்பட்டன  •  C: குறிப்பு");
     }
 
     public bool TryUse()
@@ -112,16 +120,16 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
     bool collected;
     Material caseMaterial, crossMaterial, handleMaterial, clueMaterial;
 
-    public void Initialize(Transform bear, AadthiMedkit owner)
+    public void Initialize(Transform source, AadthiMedkit owner)
     {
         inventory = owner;
-        // Drop beside the bear rather than under its body or player capsule.
-        Vector3 position = bear.position + bear.right * 1.1f;
+        // Place the supplies beside the defeated enemy, clear of its body.
+        Vector3 position = source.position + source.right * 1.1f;
         var hits = Physics.RaycastAll(position + Vector3.up * 4f, Vector3.down, 10f, ~0, QueryTriggerInteraction.Ignore);
         System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
         foreach (var hit in hits)
         {
-            if (hit.collider.transform.IsChildOf(bear) || hit.collider.transform.IsChildOf(owner.transform)) continue;
+            if (hit.collider.transform.IsChildOf(source) || hit.collider.transform.IsChildOf(owner.transform)) continue;
             if (hit.normal.y < .5f) continue;
             position.y = hit.point.y;
             break;

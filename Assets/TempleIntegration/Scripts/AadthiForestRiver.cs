@@ -435,8 +435,16 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if (turns[0] == solution[0] && turns[1] == solution[1] && turns[2] == solution[2])
         {
             phase = BridgePhase.Lowering; nearby = -1;
+            var checkpoint=hero?hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>():null;
+            if(checkpoint)checkpoint.MarkFirstPuzzleSolved();
             if (bridgeMotionAudio && bridgeLoweringSound) { bridgeMotionAudio.clip = bridgeLoweringSound; bridgeMotionAudio.Play(); }
         }
+    }
+    public bool RestoreFirstPuzzle()
+    {
+        if(!bridge)return false;
+        if(phase==BridgePhase.Puzzle){phase=BridgePhase.Lowering;nearby=-1;}
+        return true;
     }
     public bool IsSolved => phase != BridgePhase.Puzzle;
     public float BridgeProgress => bridgeAmount;

@@ -9,6 +9,8 @@ using UnityEngine.InputSystem;
 public class AadthiHeroMovement : MonoBehaviour
 {
     public bool UiInputBlocked { get; set; }
+    // A scripted scene can hold the hero still without disabling collision.
+    public bool CinematicMovementLocked { get; set; }
     public bool IsDead { get; private set; }
     public void EnterDeathState()
     {
@@ -162,6 +164,9 @@ public class AadthiHeroMovement : MonoBehaviour
     void Awake()
     {
         motor = GetComponent<CharacterController>(); defaultHeight = motor.height; defaultCenter = motor.center;
+        // Remove the detached paper prop on the backpack, not the playable map UI.
+        foreach(var child in GetComponentsInChildren<Transform>(true))
+            if(child.name=="Folded field map - backpack pocket")child.gameObject.SetActive(false);
         if (animator) foreach (var parameter in animator.parameters)
         {
             if (parameter.name == "SlideProgress") hasSlideProgress = true;
@@ -240,6 +245,14 @@ public class AadthiHeroMovement : MonoBehaviour
     void Update()
     {
         if (IsDead || IsZiplining || !motor || !motor.enabled) return;
+        if (CinematicMovementLocked)
+        {
+            planarVelocity=velocityChange=impactVelocity=Vector3.zero;
+            verticalSpeed=-2f;jumpPending=jumpInFlight=false;slideTimer=0f;
+            GroundSpeed=0f;HasMovementInput=false;
+            if(animator){animator.SetFloat("Speed",0f);animator.SetBool("Sliding",false);}
+            return;
+        }
         if (impactKnockdownAnimation && Time.time >= impactControlUntil && (supportedGround || motor.isGrounded))
         {
             impactKnockdownAnimation = false;

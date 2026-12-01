@@ -4,19 +4,26 @@ using UnityEngine;
 // AudioListener.volume remains the game's master-volume control.
 public static class AadthiEncounterAudio
 {
-    public enum Cue { MetalStone, BoneHit, BoneRise, GateClose, GateOpen, StoneTurn, StoneBridge, StoneBreak, WoodBreak }
-    static readonly AudioClip[] clips = new AudioClip[9];
+    public enum Cue { MetalStone, BoneHit, BoneRise, GateClose, GateOpen, StoneTurn, StoneBridge, StoneBreak, WoodBreak, BoneDeath }
+    static readonly AudioClip[] clips = new AudioClip[10];
+
+    static AudioClip Load(Cue cue)
+    {
+        string[] names={"SwordImpact","BoneHit","BoneRise","GateClose","GateOpen",
+                        "StoneMove","StoneMove","StoneImpact","WoodBreak","BoneDeath"};
+        return Resources.Load<AudioClip>("RealisticSfx/"+names[(int)cue]);
+    }
 
     public static void Prewarm()
     {
-        for (int i=0;i<clips.Length;i++) if(!clips[i]) clips[i]=Build((Cue)i);
+        for (int i=0;i<clips.Length;i++) if(!clips[i]) clips[i]=Load((Cue)i) ?? Build((Cue)i);
     }
 
     public static void Play(Vector3 position,Cue cue,float volume=1f)
     {
         int i=(int)cue;
         if(i<0 || i>=clips.Length)return;
-        if(!clips[i])clips[i]=Build(cue);
+        if(!clips[i])clips[i]=Load(cue) ?? Build(cue);
         var obj=new GameObject("Encounter sound - "+cue);
         obj.transform.position=position;
         var source=obj.AddComponent<AudioSource>();

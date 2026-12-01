@@ -147,7 +147,7 @@ public sealed class AadthiBladeWeather : MonoBehaviour
         if (lightningMaterial) Destroy(lightningMaterial);
         if (rainTexture) Destroy(rainTexture);
         if (windClip) Destroy(windClip);
-        if (thunderClip) Destroy(thunderClip);
+        if (thunderClip && thunderClip.name=="Blade storm thunder") Destroy(thunderClip);
         if (rainClip) Destroy(rainClip);
         if (!destroying) Destroy(gameObject);
     }
@@ -200,7 +200,7 @@ public sealed class AadthiBladeWeather : MonoBehaviour
         wind = gameObject.AddComponent<AudioSource>(); wind.playOnAwake = false; wind.loop = true; wind.spatialBlend = 0f;
         thunder = gameObject.AddComponent<AudioSource>(); thunder.playOnAwake = false; thunder.spatialBlend = 0f;
         rainfall = gameObject.AddComponent<AudioSource>(); rainfall.playOnAwake = false; rainfall.loop = true; rainfall.spatialBlend = 0f;
-        windClip = MakeWeatherSound(false); thunderClip = MakeWeatherSound(true); rainClip = MakeRainSound();
+        windClip = MakeWeatherSound(false); thunderClip = Resources.Load<AudioClip>("RealisticSfx/Thunder") ?? MakeWeatherSound(true); rainClip = MakeRainSound();
         wind.clip = windClip; wind.volume = 0f; wind.Play();
         rainfall.clip = rainClip; rainfall.volume = 0f; rainfall.Play();
     }

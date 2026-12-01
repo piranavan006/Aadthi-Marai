@@ -8,6 +8,22 @@ using UnityEngine.InputSystem;
 public class AadthiFollowCamera : MonoBehaviour
 {
     public bool UiInputBlocked { get; set; }
+    bool cinematicViewHeld;
+    Vector3 cinematicPosition;
+    Quaternion cinematicRotation;
+    public void HoldCinematicView()
+    {
+        if(cinematicViewHeld)return;
+        cinematicPosition=transform.position;cinematicRotation=transform.rotation;cinematicViewHeld=true;
+    }
+    public void ReleaseCinematicView()
+    {
+        if(!cinematicViewHeld)return;
+        // Resume obstruction smoothing from the held viewpoint, so regaining
+        // control does not immediately snap the camera to its old distance.
+        currentDistance=Vector3.Distance(smoothedFocus,cinematicPosition);
+        distanceVelocity=0f;cinematicViewHeld=false;
+    }
     public void CaptureCursor() { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; ownsCursor = true; skipNextLook = true; }
     public Transform target;
     public Vector3 offset = new Vector3(0, 2.4f, -4.5f);
@@ -29,6 +45,7 @@ public class AadthiFollowCamera : MonoBehaviour
     private bool initialized;
     private bool initializedOnce;
     private bool ownsCursor;
+    public bool HasCapturedCursor => ownsCursor;
     private bool skipNextLook;
     // Keep the camera behind the hero while a close-up interaction is active,
     // so the wheel pedestal cannot push the camera inside the character.
@@ -46,7 +63,12 @@ public class AadthiFollowCamera : MonoBehaviour
     private Renderer[] hiddenRenderers;
     private bool[] previousForceRenderingOff;
     private bool heroHiddenForCamera;
+    private float chamberAvoidance;
+    private float lastChamberViewYaw;
+    private bool hasChamberViewYaw;
     private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
+    private static readonly float[] ChamberAngles = { 25f, -25f, 50f, -50f, 80f, -80f };
+    private static readonly float[] ChamberEmergencyAngles = { 110f, -110f, 145f, -145f, 180f };
 
     float ClearDistance(Vector3 focus, Quaternion rotation)
     {
@@ -128,7 +150,7 @@ public class AadthiFollowCamera : MonoBehaviour
     {
         if(!target)return;
         InitializeOrbit();yaw=Mathf.Repeat(facingYaw,360f);smoothedFocus=FocusPoint;
-        followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;
+        followVelocity=Vector3.zero;verticalVelocity=0;verticalGoal=smoothedFocus.y;chamberAvoidance=0f;hasChamberViewYaw=false;
     }
 
     bool GameHasFocus()
@@ -168,7 +190,8 @@ public class AadthiFollowCamera : MonoBehaviour
         click = Input.GetMouseButtonDown(0);
         look = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * 10f;
 #endif
-        if (escape)
+        // In the gameplay scene the settings menu owns Escape and restores the cursor.
+        if (escape && !FindAnyObjectByType<AadthiGameSettings>())
         {
             ReleaseCursor();
             return;
@@ -201,6 +224,7 @@ public class AadthiFollowCamera : MonoBehaviour
     void LateUpdate()
     {
         if (!target) return;
+        if(cinematicViewHeld){transform.SetPositionAndRotation(cinematicPosition,cinematicRotation);return;}
         if (!initialized) InitializeOrbit();
         float dt=Time.deltaTime;
         if(dt<=0)return;
@@ -236,7 +260,64 @@ public class AadthiFollowCamera : MonoBehaviour
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         float visibleDistance = ClearDistance(smoothedFocus, rotation);
         const float bodyClearance = 1.8f;
-        if (visibleDistance < bodyClearance)
+        bool inClueChamber = AadthiClueChamberDoor.ContainsPoint(target.position);
+        if (inClueChamber)
+        {
+            // Retain the player's desired yaw, but slide the view around a
+            // nearby obstacle so the camera stays outside the character.
+            // Limit correction to less than a quarter-turn to avoid reversing
+            // the apparent mouse/movement direction in this confined room.
+            float correction=0f;
+            if(visibleDistance<bodyClearance)
+            {
+                float best=visibleDistance;
+                foreach(float angle in ChamberAngles)
+                {
+                    float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,yaw+angle,0f));
+                    if(clear>best+.01f){best=clear;correction=angle;}
+                    if(clear>=bodyClearance)break;
+                }
+                // In a tight corner the only clear view can be on the other
+                // side of the player; do not push the camera into their body.
+                if(best<bodyClearance)foreach(float angle in ChamberEmergencyAngles)
+                {
+                    float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,yaw+angle,0f));
+                    if(clear>best+.01f){best=clear;correction=angle;}
+                    if(clear>=bodyClearance)break;
+                }
+            }
+            chamberAvoidance=Mathf.MoveTowardsAngle(chamberAvoidance,correction,720f*dt);
+            rotation=Quaternion.Euler(pitch,yaw+chamberAvoidance,0f);
+            visibleDistance=ClearDistance(smoothedFocus,rotation);
+            // The interpolated orbit can cross a wall even when both endpoints
+            // are clear. Keep the camera outside the hero on every frame by
+            // choosing the nearest unobstructed view to the previous one.
+            if(visibleDistance<bodyClearance)
+            {
+                float origin=hasChamberViewYaw?lastChamberViewYaw:yaw+chamberAvoidance;
+                float bestDistance=visibleDistance;
+                float bestYaw=yaw+chamberAvoidance;
+                bool found=false;
+                for(int step=0;step<=36 && !found;step++)
+                {
+                    int sides=step==0?1:2;
+                    for(int side=0;side<sides;side++)
+                    {
+                        float candidateYaw=origin+step*5f*(side==0?1f:-1f);
+                        float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,candidateYaw,0f));
+                        if(clear>bestDistance){bestDistance=clear;bestYaw=candidateYaw;}
+                        if(clear>=bodyClearance){bestDistance=clear;bestYaw=candidateYaw;found=true;break;}
+                    }
+                }
+                rotation=Quaternion.Euler(pitch,bestYaw,0f);
+                visibleDistance=bestDistance;
+                chamberAvoidance=Mathf.DeltaAngle(yaw,bestYaw);
+            }
+            lastChamberViewYaw=rotation.eulerAngles.y;
+            hasChamberViewYaw=true;
+        }
+        else { chamberAvoidance=0f;hasChamberViewYaw=false; }
+        if (visibleDistance < bodyClearance && !inClueChamber)
         {
             // Try another view around the hero before moving inside them.
             float best = visibleDistance;
@@ -254,7 +335,7 @@ public class AadthiFollowCamera : MonoBehaviour
                                               obstructionReturnTime,Mathf.Infinity,dt);
         if (visibleDistance >= bodyClearance) currentDistance = Mathf.Max(bodyClearance, currentDistance);
         // If completely enclosed, don't render the inside of the character.
-        HideHeroForCloseCamera(currentDistance < 1.25f);
+        HideHeroForCloseCamera(!inClueChamber && currentDistance < 1.25f);
         Vector3 backwards = -(rotation * Vector3.forward);
         transform.SetPositionAndRotation(smoothedFocus + backwards * currentDistance, rotation);
     }

@@ -100,16 +100,34 @@ public static class AadthiForestTunnelGeometry
     // the space between the cut terrain and the tunnel shell.
     static void BuildSolidEntranceSides(Transform parent, List<Station> path, Material material, System.Func<float,float,float> groundHeight)
     {
+        // Continue the retaining banks beyond the tunnel shell. The excavated
+        // terrain extends past the shell endpoints, otherwise an exposed wedge
+        // remains beside each mouth even though the ramp itself is enclosed.
+        var bankPath=new List<Station>();
+        Vector3 firstDirection=path[0].p-path[1].p;firstDirection.y=0;firstDirection.Normalize();
+        Vector3 lastDirection=path[path.Count-1].p-path[path.Count-2].p;lastDirection.y=0;lastDirection.Normalize();
+        const float apron=5f;
+        for(int n=10;n>=1;n--){
+            float d=apron*n/10f;var p=path[0].p+firstDirection*d;
+            p.y=Mathf.Lerp(path[0].p.y,groundHeight(p.x,p.z)+.08f,d/apron);
+            bankPath.Add(new Station{p=p,d=path[0].d-d});
+        }
+        bankPath.AddRange(path);
+        for(int n=1;n<=10;n++){
+            float d=apron*n/10f;var p=path[path.Count-1].p+lastDirection*d;
+            p.y=Mathf.Lerp(path[path.Count-1].p.y,groundHeight(p.x,p.z)+.08f,d/apron);
+            bankPath.Add(new Station{p=p,d=path[path.Count-1].d+d});
+        }
         foreach (int end in new[]{0,1}) foreach (int sign in new[]{-1,1}) {
             var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
-            for(int i=0;i<path.Count;i++) {
-                var p=path[i].p;
+            for(int i=0;i<bankPath.Count;i++) {
+                var p=bankPath[i].p;
                 bool onRamp=end==0 ? p.x>=-338.5f : p.x<=-382.5f;
                 if(!onRamp)continue;
-                var tangent=path[Mathf.Min(i+1,path.Count-1)].p-path[Mathf.Max(i-1,0)].p;
+                var tangent=bankPath[Mathf.Min(i+1,bankPath.Count-1)].p-bankPath[Mathf.Max(i-1,0)].p;
                 tangent.y=0;tangent.Normalize();
                 var across=Vector3.Cross(Vector3.up,tangent).normalized*sign;
-                var inner=p+across*3.70f;var outer=p+across*8.0f;
+                var inner=p+across*3.50f;var outer=p+across*8.0f;
                 float innerTop=Mathf.Max(p.y+2f,groundHeight(inner.x,inner.z)+1.15f);
                 float outerTop=Mathf.Max(p.y+.15f,groundHeight(outer.x,outer.z)+.15f);
                 float bottom=Mathf.Min(p.y-1.2f,Mathf.Min(innerTop,outerTop)-1.2f);
@@ -117,8 +135,8 @@ public static class AadthiForestTunnelGeometry
                 vertices.Add(new Vector3(inner.x,innerTop,inner.z));
                 vertices.Add(new Vector3(outer.x,outerTop,outer.z));
                 vertices.Add(new Vector3(outer.x,bottom,outer.z));
-                uv.Add(new Vector2(path[i].d*.2f,0));uv.Add(new Vector2(path[i].d*.2f,1));
-                uv.Add(new Vector2(path[i].d*.2f,2));uv.Add(new Vector2(path[i].d*.2f,3));
+                uv.Add(new Vector2(bankPath[i].d*.2f,0));uv.Add(new Vector2(bankPath[i].d*.2f,1));
+                uv.Add(new Vector2(bankPath[i].d*.2f,2));uv.Add(new Vector2(bankPath[i].d*.2f,3));
                 if(vertices.Count>4) {
                     int a=vertices.Count-8,b=vertices.Count-4;
                     for(int k=0;k<4;k++) {int next=(k+1)%4;triangles.AddRange(new[]{a+k,b+k,a+next,a+next,b+k,b+next});}
@@ -132,6 +150,65 @@ public static class AadthiForestTunnelGeometry
             for(int i=0;i<tc;i+=3)triangles.AddRange(new[]{triangles[i]+vc,triangles[i+2]+vc,triangles[i+1]+vc});
             AddMesh(parent,(end==0?"East":"West")+" solid entrance side "+sign,vertices,uv,triangles,material);
         }
+    }
+    // Seal the terrain cut beside each ramp all the way down to its floor.
+    // The middle remains clear for the existing walkable tunnel and boulder.
+    static void SealSideVoids(Transform parent, Material material, System.Func<float,float,float> groundHeight)
+    {
+        foreach(int end in new[]{0,1}) foreach(int sign in new[]{-1,1})
+        {
+            float start=end==0?-338.5f:-407.5f, finish=end==0?-313.5f:-382.5f;
+            const float inner=3.25f, outer=8.5f, bottom=-10.5f;
+            var v=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+            const int samples=51;
+            for(int i=0;i<samples;i++)
+            {
+                float x=Mathf.Lerp(start,finish,i/(float)(samples-1));
+                float z0=25f+sign*inner,z1=25f+sign*outer;
+                float near=Mathf.Max(-6f,groundHeight(x,z0)+.55f),far=Mathf.Max(-6f,groundHeight(x,z1)+.20f);
+                v.Add(new Vector3(x,bottom,z0));v.Add(new Vector3(x,near,z0));
+                v.Add(new Vector3(x,far,z1));v.Add(new Vector3(x,bottom,z1));
+                for(int k=0;k<4;k++)uv.Add(new Vector2((x-start)*.24f,k*.5f));
+                if(i>0){int a=(i-1)*4,b=i*4;for(int k=0;k<4;k++){int n=(k+1)%4;triangles.AddRange(new[]{a+k,b+k,a+n,a+n,b+k,b+n});}}
+            }
+            int last=(samples-1)*4;
+            triangles.AddRange(new[]{0,2,1,0,3,2,last,last+1,last+2,last,last+2,last+3});
+            int count=v.Count, faces=triangles.Count;v.AddRange(v.GetRange(0,count));uv.AddRange(uv.GetRange(0,count));
+            for(int i=0;i<faces;i+=3)triangles.AddRange(new[]{triangles[i]+count,triangles[i+2]+count,triangles[i+1]+count});
+            AddMesh(parent,(end==0?"East":"West")+" sealed side void "+sign,v,uv,triangles,material);
+        }
+    }
+    // The old shell ended at the terrain cut, leaving a step and a hole at
+    // the mouth. Extend its walkable floor across the forest edge, following
+    // the actual surface height rather than floating above the low bank.
+    static void BuildWestEntranceApron(Transform parent, Material material, System.Func<float,float,float> groundHeight, List<Vector3> floorVertices)
+    {
+        const int rows=33,columns=17;
+        var v=new List<Vector3>();var uv=new List<Vector2>();var tri=new List<int>();
+        for(int i=0;i<rows;i++){
+            float x=Mathf.Lerp(-409f,-403.2f,i/(float)(rows-1));
+            for(int j=0;j<columns;j++){
+                float z=Mathf.Lerp(21.5f,28.5f,j/(float)(columns-1));
+                float y=groundHeight(x,z)+.04f;
+                // Join and slightly overlap the actual last two floor rows.
+                // Sampling their five vertices avoids a visible gap where the
+                // high-resolution terrain changes sharply across the mouth.
+                if(x> -404.4f && floorVertices.Count>=10){
+                    int last=floorVertices.Count-5,prev=last-5;
+                    float q=Mathf.Clamp(Mathf.InverseLerp(floorVertices[last].z,floorVertices[last+4].z,z)*4f,0f,3.9999f);
+                    int k=Mathf.FloorToInt(q);float w=q-k;
+                    Vector3 a=Vector3.Lerp(floorVertices[last+k],floorVertices[last+k+1],w);
+                    Vector3 b=Vector3.Lerp(floorVertices[prev+k],floorVertices[prev+k+1],w);
+                    float slope=Mathf.Abs(b.x-a.x)>.001f?(b.y-a.y)/(b.x-a.x):0f;
+                    float joint=a.y+slope*(x-a.x)+.015f;
+                    float blend=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(-404.4f,-403.55f,x));
+                    y=Mathf.Lerp(y,joint,blend);
+                }
+                v.Add(new Vector3(x,y,z));uv.Add(new Vector2((x+409f)*.26f,j*.2f));
+                if(i>0&&j>0){int a=(i-1)*columns+j-1,b=i*columns+j-1,c=a+1,d=b+1;tri.AddRange(new[]{a,c,b,c,d,b});}
+            }
+        }
+        AddMesh(parent,"West cave entrance continuous earth approach",v,uv,tri,material);
     }
     public static void Build(Transform parent, float entry, float exit, Material rock, Material floor, Material wood, System.Func<float,float,float> groundHeight)
     {
@@ -173,7 +250,15 @@ public static class AadthiForestTunnelGeometry
                 float lateral=(j-2)*1.75f;
                 if(j>2)lateral+=recess*(j-2)/2f;
                 float lift=(j==0||j==4)?-.08f:0f;
-                floorV.Add(current.p+across*lateral+Vector3.up*lift);
+                Vector3 floorPoint=current.p+across*lateral+Vector3.up*lift;
+                // At the western entrance, match the uneven forest surface at
+                // every width before gradually joining the cave descent.
+                if(current.p.x < -396f){
+                    float remaining=1f-Mathf.InverseLerp(-403.6f,-396f,current.p.x);
+                    float entranceHeight=groundHeight(-403.6f,floorPoint.z)+.04f;
+                    floorPoint.y+=(entranceHeight-(exit+.08f))*remaining;
+                }
+                floorV.Add(floorPoint);
                 floorUv.Add(new Vector2(current.d*.26f,j*.48f));
             }
             if(i==0)continue;
@@ -195,8 +280,10 @@ public static class AadthiForestTunnelGeometry
         for(int i=0;i<wallFaceCount;i+=3){wallT.Add(wallT[i]+wallVertexCount);wallT.Add(wallT[i+2]+wallVertexCount);wallT.Add(wallT[i+1]+wallVertexCount);}
         AddMesh(parent,"Natural tunnel walls and vaulted ceiling",wallV,wallUv,wallT,rock);
         AddMesh(parent,"Continuous sloping cave floor",floorV,floorUv,floorT,floor);
+        BuildWestEntranceApron(parent,floor,groundHeight,floorV);
         BuildEntranceBanks(parent,path,rock,groundHeight);
         BuildSolidEntranceSides(parent,path,rock,groundHeight);
+        SealSideVoids(parent,rock,groundHeight);
         // Dim, local reflected light keeps the floor readable without turning the cave bright.
         for(int i=24;i<path.Count-15;i+=38) {
             var lightObj=new GameObject("Dim reflected cave light");lightObj.transform.SetParent(parent,false);
@@ -321,3 +408,4 @@ public sealed class AadthiCaveRockfall : MonoBehaviour
     }
     void OnDestroy(){if(rumble)Destroy(rumble);}
 }
+

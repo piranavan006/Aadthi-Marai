@@ -11,15 +11,19 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
     // The encounter is in the clearing immediately before the mountain gate.
     static readonly Vector3 Bend=new Vector3(-260f,3.4f,86f);
     AadthiHeroMovement hero;
+    AadthiMedkitPickup rewardPickup;
     MountainBoarEncounter oldBear;
     Transform leftGate,rightGate;
     GameObject barrier, forwardSeal;
     readonly List<AadthiDreadwoodSkeleton> enemies=new List<AadthiDreadwoodSkeleton>();
+    AadthiDreadwoodSkeleton lastLivingEnemy;
     readonly Vector3[] spawnPositions=new Vector3[EnemyCount];
     bool triggered,won,rewardDropped,boulderSpawned;
     float gateAngle=100f,noticeUntil,nextBoulderAt;
     int bouldersLaunched;
     Collider mountain;
+    AudioSource dangerAudio;
+    AudioClip dangerRumble;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register(){SceneManager.sceneLoaded-=Install;SceneManager.sceneLoaded+=Install;}
@@ -57,18 +61,26 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
         if(!triggered && delta.sqrMagnitude<10f*10f && p.z<95.5f && Mathf.Abs(p.y-Bend.y)<4f && PrepareBendSpawnPoints())
         {
             triggered=true;noticeUntil=Time.time+9f;SpawnEnemies();
+            StartDangerSound();
             if(leftGate || rightGate) AadthiEncounterAudio.Play(leftGate?leftGate.position:Bend,AadthiEncounterAudio.Cue.GateClose,.9f);
         }
         if(triggered&&!won)
         {
             bool alive=false;
-            foreach(var enemy in enemies)if(enemy&&!enemy.IsDead){alive=true;break;}
+            foreach(var enemy in enemies)if(enemy&&!enemy.IsDead){alive=true;lastLivingEnemy=enemy;break;}
             if(!alive && enemies.Count==EnemyCount)
             {
                 won=true;noticeUntil=Time.time+8f;
+                if(dangerAudio)dangerAudio.Stop();
                 if(leftGate || rightGate) AadthiEncounterAudio.Play(leftGate?leftGate.position:Bend,AadthiEncounterAudio.Cue.GateOpen,.85f);
                 if(barrier)barrier.SetActive(false);if(forwardSeal)forwardSeal.SetActive(false);
-                if(!rewardDropped){rewardDropped=true;transform.position=hero.transform.position;AadthiMedkit.DropFromBear(transform,hero);}
+                if(!rewardDropped)
+                {
+                    // The final defeated skeleton carries the medical supplies and clue.
+                    var source=lastLivingEnemy ? lastLivingEnemy.transform : hero.transform;
+                    rewardPickup=AadthiMedkit.DropFromEncounter(source,hero);
+                    rewardDropped=rewardPickup;
+                }
             }
         }
         if(triggered && !won && barrier && !barrier.activeSelf && gateAngle<25f)barrier.SetActive(true);
@@ -114,13 +126,32 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
         for(int i=0;i<EnemyCount;i++)
         {
             var go=new GameObject("Mountain skeletal warrior "+(i+1));go.transform.SetParent(transform,false);go.transform.position=spawnPositions[i];
-            var enemy=go.AddComponent<AadthiDreadwoodSkeleton>();enemy.Initialize(hero,i*.24f);enemies.Add(enemy);
+            var enemy=go.AddComponent<AadthiDreadwoodSkeleton>();enemy.Initialize(hero,i*.24f,true);enemies.Add(enemy);
         }
     }
+    void StartDangerSound()
+    {
+        // One shared spatial low rumble avoids stacking eleven loud loops.
+        const int rate=22050;var samples=new float[rate*4];var random=new System.Random(9284);
+        float low=0f;
+        for(int i=0;i<samples.Length;i++)
+        {
+            float t=i/(float)rate,n=(float)random.NextDouble()*2f-1f;
+            low+=(n-low)*.012f;
+            float fade=Mathf.Clamp01(Mathf.Min(i,samples.Length-1-i)/(rate*.3f));
+            float pulse=.72f+.16f*Mathf.Sin(t*Mathf.PI*.5f);
+            samples[i]=Mathf.Clamp((low*.7f+Mathf.Sin(2f*Mathf.PI*43f*t)*.07f)*pulse*fade,-.8f,.8f);
+        }
+        dangerRumble=AudioClip.Create("Mountain skeleton ominous rumble",samples.Length,1,rate,false);dangerRumble.SetData(samples,0);
+        var sound=new GameObject("Skeleton encounter danger atmosphere");sound.transform.SetParent(transform,false);sound.transform.position=Bend;
+        dangerAudio=sound.AddComponent<AudioSource>();dangerAudio.clip=dangerRumble;dangerAudio.loop=true;dangerAudio.spatialBlend=.75f;
+        dangerAudio.minDistance=8f;dangerAudio.maxDistance=42f;dangerAudio.volume=.34f;dangerAudio.Play();
+    }
+    void OnDestroy(){if(dangerAudio)dangerAudio.Stop();if(dangerRumble)Destroy(dangerRumble);}
     void OnGUI()
     {
-        if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil)return;
-        string message=won?"பாதை திறந்தது  •  T: மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்":"இறந்தவர்கள் எழுகின்றனர்  •  வாயிலைத் திறக்க அனைத்து எலும்புக்கூடுகளையும் வெல்லுங்கள்";
+        if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil||(won&&rewardDropped&&!rewardPickup))return;
+        string message=won?"பாதை திறந்தது  •  எலும்புக்கூட்டின் அருகில் T: மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்":"இறந்தவர்கள் எழுகின்றனர்  •  வாயிலைத் திறக்க அனைத்து எலும்புக்கூடுகளையும் வெல்லுங்கள்";
         float w=Mathf.Min(650f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-155f,w,48f),message,16);
     }
 }
@@ -164,7 +195,7 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
             data[i]=Mathf.Clamp((low*1.15f+grit*(.08f+.22f*pulse)+rumbling)*fade,-.9f,.9f);
         }
         rumble=AudioClip.Create("Rolling stone rumble",data.Length,1,rate,false);rumble.SetData(data,0);audioSource.clip=rumble;audioSource.Play();
-        stoneImpact=Resources.Load<AudioClip>("GuardianAudio/StoneFootstep");nextStoneImpact=Time.time+Random.Range(.35f,.75f);
+        stoneImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact") ?? Resources.Load<AudioClip>("GuardianAudio/StoneFootstep");nextStoneImpact=Time.time+Random.Range(.35f,.75f);
         var dustObject=new GameObject("Dust from rolling stone");dustObject.transform.SetParent(transform,false);dustObject.transform.localPosition=Vector3.down*(radius*.74f);
         var particles=dustObject.AddComponent<ParticleSystem>();var main=particles.main;main.loop=true;main.startLifetime=.9f;main.startSpeed=.7f;main.startSize=.55f;main.startColor=new Color(.54f,.48f,.38f,.45f);main.simulationSpace=ParticleSystemSimulationSpace.World;
         var emission=particles.emission;emission.rateOverTime=16f;var shape=particles.shape;shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=35f;shape.radius=.65f;

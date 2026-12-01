@@ -78,6 +78,11 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
             {
                 Vector3 destination = returning ? LaunchGround : Landing;
                 hero.EndZipline(destination);
+                if (!returning)
+                {
+                    var checkpoint = hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>();
+                    if (checkpoint) checkpoint.MarkZiplineLanded();
+                }
                 riding = false;
                 if (zipSource) zipSource.Stop();
             }

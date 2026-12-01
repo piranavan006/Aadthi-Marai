@@ -12,7 +12,8 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     readonly List<Sconce> sconces=new List<Sconce>();
     readonly List<Material> materials=new List<Material>();
     AadthiHeroMovement hero;
-    bool placed,placing;
+    bool placed,placing,entryHintShown;
+    float entryHintUntil;
     int placementIndex;
     public int PlacedSconceIndex => placementIndex;
     AadthiPortableTorch pendingTorch;
@@ -150,6 +151,8 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     void Update()
     {
         if(!hero)hero=FindAnyObjectByType<AadthiHeroMovement>();
+        if(!entryHintShown && hero && AadthiClueChamberDoor.IsBroken && AadthiClueChamberDoor.ContainsPoint(hero.transform.position))
+        { entryHintShown=true;entryHintUntil=Time.unscaledTime+9f; }
         if(placing)
         {
             if(pendingTorch && pendingTorch.IsPlaced)
@@ -181,9 +184,14 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     }
     void OnGUI()
     {
-        if(!CanPlace())return;
-        var style=new GUIStyle(GUI.skin.box){fontSize=16,alignment=TextAnchor.MiddleCenter};
-        AadthiTamilGUI.Box(new Rect(Screen.width*.5f-220,Screen.height*.75f,440,42),"[F] தீப்பந்தத்தைத் தூணில் வைக்கவும்");
+        if(!hero || hero.IsDead || hero.UiInputBlocked || placed || placing || AadthiGameSettings.MenuVisible)return;
+        float width=Mathf.Min(620f,Screen.width-30f);
+        if(CanPlace())
+            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.75f,width,48f),"[F] தீப்பந்தத்தைத் தூணில் வைத்து அறையை ஒளிரச் செய்யுங்கள்",16);
+        else if(Time.unscaledTime<entryHintUntil)
+            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.75f,width,48f),AadthiPortableTorch.IsCarried ?
+                "அறையை ஒளிரச் செய்ய தீப்பந்தத்தை ஒரு தூணில் வையுங்கள்." :
+                "வெளியே உள்ள தீப்பந்தத்தை [K] அழுத்தி எடுத்துவந்து தூணில் வையுங்கள்.",16);
     }
     void OnDestroy(){foreach(var material in materials)if(material)Destroy(material);}
 }

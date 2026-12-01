@@ -33,6 +33,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     Material guardianEyeGlow;
     readonly Transform[] macePivots = new Transform[2];
     readonly Quaternion[] maceRest = new Quaternion[2];
+    readonly TempleGuardianLegMotion[] guardianMotion = new TempleGuardianLegMotion[2];
     Vector3 slamTarget;
     GameObject slamWarning;
     Material ancientBladeMaterial, originalBladeMaterial, trailMaterial;
@@ -51,7 +52,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     string notice;
     float noticeUntil, nextAction, attackWindup;
     int attacker = -1;
-    bool ready, specialEquipped;
+    bool ready, specialEquipped, swingSoundPlayed;
     Renderer swordBlade;
     GameObject bladeGlow;
     static readonly Vector3 ShrinePosition = new Vector3(-252f, .5f, 190f);
@@ -85,6 +86,19 @@ public sealed class TempleGuardianMission : MonoBehaviour
         progress = new TempleGuardianProgress();
         if(Instance)Instance.reloadProgress=progress;
         hasKeyPosition=false;
+    }
+    public static string CaptureCheckpointProgress() => JsonUtility.ToJson(progress);
+    public static bool CheckpointHasKeyPosition => hasKeyPosition;
+    public static Vector3 CheckpointKeyPosition => lastKeyPosition;
+    public static void RestoreCheckpointProgress(string json,bool hasKey,Vector3 keyPosition)
+    {
+        if(string.IsNullOrEmpty(json))return;
+        try {
+            var restored=JsonUtility.FromJson<TempleGuardianProgress>(json);
+            if(restored==null || (int)restored.Current<0 || (int)restored.Current>(int)TempleGuardianProgress.Objective.Complete)return;
+            progress=restored;if(Instance)Instance.reloadProgress=progress;
+            hasKeyPosition=hasKey;lastKeyPosition=keyPosition;
+        } catch(ArgumentException) { Debug.LogWarning("Could not restore story checkpoint."); }
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register() { SceneManager.sceneLoaded -= Install; SceneManager.sceneLoaded += Install; }
@@ -135,8 +149,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
         AttachGuardianColliders();
         AttachGuardianDetails();
         for (int i = 0; i < 2; i++)
-            if (!statues[i].GetComponent<TempleGuardianLegMotion>())
-                statues[i].gameObject.AddComponent<TempleGuardianLegMotion>();
+        {
+            guardianMotion[i]=statues[i].GetComponent<TempleGuardianLegMotion>();
+            if (!guardianMotion[i]) guardianMotion[i]=statues[i].gameObject.AddComponent<TempleGuardianLegMotion>();
+            guardianMotion[i].AttachMace(macePivots[i]);
+            if(macePivots[i]) maceRest[i]=macePivots[i].localRotation;
+        }
         for (int i = 0; i < 2; i++)
             if (!statues[i].GetComponent<GuardianArmorAppearance>())
                 statues[i].gameObject.AddComponent<GuardianArmorAppearance>();
@@ -193,6 +211,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 SetGuardianEyes(i, false);
                 if (statues[i]) statues[i].transform.rotation = guardianFacing[i] * originalRotations[i];
                 if (macePivots[i]) macePivots[i].localRotation = maceRest[i];
+                if (guardianMotion[i]) guardianMotion[i].SetAttackPose(0f);
                 if (slamWarning) slamWarning.SetActive(false);
                 attacker = -1;
             }
@@ -204,7 +223,13 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if (progress.Current == TempleGuardianProgress.Objective.InvestigateEntrance && (approach.Opening || approach.OpenFraction > .18f || Horizontal(pos, entrance.transform.position) < 15f))
         { progress.DiscoverEntrance(); Notify("எச்சரிக்கை: பழங்கால வாளால் மட்டுமே கல் காவலர்களை வெல்ல முடியும். தெற்கு வாயிலுக்கு வெளியே தேடுங்கள்.", 10); }
         if (progress.Current == TempleGuardianProgress.Objective.DiscoverShrine && Horizontal(pos, ShrinePosition) < 9f)
-        { progress.DiscoverShrine(); Notify("உடைந்த பாலம்: கரடியிடமுள்ள பழங்காலக் குறிப்பைக் கண்டுபிடித்து, F அழுத்திச் சக்கரங்களைத் திருப்பவும்.", 8); }
+        {
+            progress.DiscoverShrine();
+            var supplies = hero.GetComponent<AadthiMedkit>();
+            Notify(supplies && supplies.HasBridgeClue
+                ? "உடைந்த பாலம்: C அழுத்திக் குறிப்பைப் படித்து, F அழுத்திச் சக்கரங்களைத் திருப்பவும்."
+                : "உடைந்த பாலம்: எலும்புக்கூடுகளிடமிருந்து குறிப்பைப் பெற்று, F அழுத்திச் சக்கரங்களைத் திருப்பவும்.", 8);
+        }
         UpdateBridge();
         bool nearTemple = Horizontal(pos, entrance.transform.position) < 15f;
         if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.FindTempleKey && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
@@ -310,15 +335,23 @@ public sealed class TempleGuardianMission : MonoBehaviour
             var t = statues[attacker].transform;
             float elapsed = Time.time - attackWindup;
             // Wind up visibly, slam toward the marked position, then recover.
-            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.40f,elapsed));
-            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.40f,.65f,elapsed));
-            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.76f,1.25f,elapsed));
-            float bodyAngle=Mathf.Lerp(-9f*wind,17f,slam)*(1f-recover);
+            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.62f,elapsed));
+            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.62f,.94f,elapsed));
+            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.08f,1.75f,elapsed));
+            float bodyAngle=Mathf.Lerp(-6f*wind,13f,slam)*(1f-recover);
+            float shoulder=Mathf.Lerp(-48f*wind,54f,slam)*(1f-recover);
+            float elbow=Mathf.Lerp(-22f*wind,18f,slam)*(1f-recover);
+            if(guardianMotion[attacker]) guardianMotion[attacker].SetAttackPose(shoulder,elbow);
             // A deliberate wind-up and heavy follow-through, with the feet staying planted.
             t.rotation = guardianFacing[attacker] * originalRotations[attacker] * Quaternion.Euler(bodyAngle,0,0);
             if (macePivots[attacker])
-                macePivots[attacker].localRotation=maceRest[attacker]*Quaternion.Euler(Mathf.Lerp(-52f*wind,88f,slam)*(1f-recover),0,0);
-            if (elapsed >= .65f && nextAttack[attacker] == 0f)
+                macePivots[attacker].localRotation=maceRest[attacker]*Quaternion.Euler(Mathf.Lerp(-8f*wind,12f,slam)*(1f-recover),0,0);
+            if(elapsed>=.62f && !swingSoundPlayed)
+            {
+                swingSoundPlayed=true;
+                GuardianStoneAudio.Play(macePivots[attacker] ? macePivots[attacker] : t, GuardianStoneAudio.Cue.Windup);
+            }
+            if (elapsed >= .94f && nextAttack[attacker] == 0f)
             {
                 nextAttack[attacker] = Time.time + 2.5f;
                 GuardianStoneAudio.Play(t, GuardianStoneAudio.Cue.Impact);
@@ -331,10 +364,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
                     GuardianDistance(attacker, heroPos) < 3.8f)
                     heroHealth.Damage(25f);
             }
-            if (elapsed > 1.3f)
+            if (elapsed > 1.8f)
             {
                 t.rotation=guardianFacing[attacker]*originalRotations[attacker];
                 if(macePivots[attacker]) macePivots[attacker].localRotation=maceRest[attacker];
+                if(guardianMotion[attacker]) guardianMotion[attacker].SetAttackPose(0f);
                 attacker=-1; nextAction=Time.time+.7f;
             }
             return;
@@ -343,7 +377,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         for (int i=0;i<2;i++) if (health[i] > 0f) MoveGuardian(i);
         int candidate = -1; float distance = 3.5f;
         for (int i=0;i<2;i++) if (health[i] > 0 && Time.time >= nextAttack[i]) { float d = GuardianDistance(i,hero.transform.position); if (d < distance) { distance=d; candidate=i; } }
-        if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); GuardianStoneAudio.Play(statues[candidate].transform, GuardianStoneAudio.Cue.Windup); ShowSlamWarning(); Notify("காவலன் தாக்குகிறான் — விலகுங்கள்!", 1f); }
+        if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; swingSoundPlayed=false; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); AadthiEncounterAudio.Play(statues[candidate].bounds.center, AadthiEncounterAudio.Cue.StoneTurn, .45f); ShowSlamWarning(); Notify("காவலன் தாக்குகிறான் — விலகுங்கள்!", 1f); }
     }
     void AttachGuardianDetails()
     {

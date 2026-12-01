@@ -16,6 +16,8 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
     Mesh stoneMesh;
     AudioSource audioSource;
     AudioClip rumble;
+    AudioClip rollingImpact;
+    float nextRollingImpact;
     float remainingWarning, travelled, distanceFrom, distanceTo, rollSpeed;
     bool started, finished;
 
@@ -43,6 +45,7 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
         }
         rumble = AudioClip.Create("Cave boulder rumble", count, 1, sampleRate, false);
         rumble.SetData(samples, 0); audioSource.clip = rumble;
+        rollingImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact");
     }
 
     void Update()
@@ -63,6 +66,11 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
         }
         // The warning is audible, but the stone only appears when it starts moving.
         if (!stone) CreateStone();
+        if(rollingImpact && Time.time>=nextRollingImpact)
+        {
+            audioSource.PlayOneShot(rollingImpact,.6f);
+            nextRollingImpact=Time.time+Random.Range(.65f,1.1f);
+        }
         float previous = travelled;
         // Gain momentum on the descent, then lose it on the opposite incline.
         float direction = Mathf.Sign(distanceTo - travelled);

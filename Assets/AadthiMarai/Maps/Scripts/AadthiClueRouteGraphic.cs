@@ -4,7 +4,8 @@ public sealed class AadthiClueRouteGraphic : MaskableGraphic {
  public AadthiMapData data;public Vector3[] worldRoute;
  public bool dashed=false;public float strokeWidth=1.8f;
  protected override void OnPopulateMesh(VertexHelper vh){
- vh.Clear();if(!data||worldRoute==null)return;var r=rectTransform.rect;
+ // Keep the destination undisclosed as a route; the player explores the temple.
+ vh.Clear();if(gameObject.name=="Surveyed route to northeast clue"||!data||worldRoute==null)return;var r=rectTransform.rect;
  Vector2 P(Vector3 w){var uv=data.WorldToUV(w);return new Vector2(r.xMin+uv.x*r.width,r.yMin+uv.y*r.height);}
  void Quad(Vector2 a,Vector2 b){var delta=b-a;if(delta.sqrMagnitude<.000001f)return;var n=new Vector2(-delta.y,delta.x).normalized*strokeWidth*.5f;int k=vh.currentVertCount;vh.AddVert(a-n,color,Vector2.zero);vh.AddVert(a+n,color,Vector2.zero);vh.AddVert(b+n,color,Vector2.zero);vh.AddVert(b-n,color,Vector2.zero);vh.AddTriangle(k,k+1,k+2);vh.AddTriangle(k,k+2,k+3);}
  for(int i=1;i<worldRoute.Length;i++){var a=P(worldRoute[i-1]);var b=P(worldRoute[i]);float length=Vector2.Distance(a,b);if(length<.001f)continue;if(!dashed){Quad(a,b);continue;}var d=(b-a)/length;for(float t=0;t<length;t+=7)Quad(a+d*t,a+d*Mathf.Min(t+4.5f,length));}

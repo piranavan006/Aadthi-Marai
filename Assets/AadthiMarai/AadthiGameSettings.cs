@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using TMPro;
 
-[DefaultExecutionOrder(300)]
+[DefaultExecutionOrder(-150)]
 public sealed class AadthiGameSettings : MonoBehaviour
 {
     static string restartScenePath, restartPlayerId;
@@ -15,15 +15,14 @@ public sealed class AadthiGameSettings : MonoBehaviour
     AadthiHeroMovement hero;
     AadthiFollowCamera follow;
     AadthiMapController map;
-    GameObject canvasObject, menu, confirm, gearObject, restartNotice, controlsPanel;
+    GameObject canvasObject, menu, confirm, restartNotice, controlsPanel;
     UnityEngine.UI.ScrollRect controlsScroll;
-    TMPro.TMP_Text stopLabel, volumeValue, musicValue;
+    TMPro.TMP_Text volumeValue, musicValue;
     UnityEngine.UI.Slider volumeSlider, musicSlider;
     public static bool MenuVisible { get; private set; }
     UnityEngine.UI.Button closeButton;
     bool isOpen, isPaused, isRestarting, hadMovementBlock, hadCameraBlock, mapWasEnabled, cursorWasLocked, previousAudioPause;
     float previousTimeScale = 1f;
-    Sprite gearSprite;
     public bool IsOpen => isOpen;
     public bool IsPaused => isPaused;
     public bool ConfirmingExit => confirm && confirm.activeSelf;
@@ -43,9 +42,8 @@ public sealed class AadthiGameSettings : MonoBehaviour
     }
     void Update()
     {
-        if (!gearObject || isRestarting) return;
+        if (!menu || isRestarting) return;
         bool canShow=!map || !map.IsOpen;
-        if (gearObject.activeSelf!=canShow) gearObject.SetActive(canShow);
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && canShow)
         {
             if (controlsPanel && controlsPanel.activeSelf) CloseControls();
@@ -60,13 +58,14 @@ public sealed class AadthiGameSettings : MonoBehaviour
         isOpen=true; MenuVisible=true;
         hadMovementBlock=hero && hero.UiInputBlocked;
         hadCameraBlock=follow && follow.UiInputBlocked;
-        cursorWasLocked=Cursor.lockState==CursorLockMode.Locked;
+        cursorWasLocked=Cursor.lockState==CursorLockMode.Locked || (follow && follow.HasCapturedCursor);
         if (hero) hero.UiInputBlocked=true;
         if (follow) follow.UiInputBlocked=true;
         mapWasEnabled=map && map.enabled;
         if (mapWasEnabled) map.enabled=false;
         Cursor.lockState=CursorLockMode.None; Cursor.visible=true;
         menu.SetActive(true);
+        Pause();
     }
     public void CloseMenu()
     {
@@ -82,19 +81,17 @@ public sealed class AadthiGameSettings : MonoBehaviour
         else { Cursor.lockState=CursorLockMode.None; Cursor.visible=true; }
         if (EventSystem.current) EventSystem.current.SetSelectedGameObject(null);
     }
-    public void ToggleStop()
+    void Pause()
     {
-        if (isPaused) { Resume(); return; }
+        if (isPaused) return;
         previousTimeScale=Time.timeScale;
         previousAudioPause=AudioListener.pause;
         Time.timeScale=0f; AudioListener.pause=true; isPaused=true;
-        stopLabel.text="START";
     }
     void Resume()
     {
         if (!isPaused) return;
         Time.timeScale=previousTimeScale; AudioListener.pause=previousAudioPause; isPaused=false;
-        if (stopLabel) stopLabel.text="STOP";
     }
     public void RestartGame()
     {
@@ -107,7 +104,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
         // Release the menu's input and cursor locks before the large scene reload begins.
         CloseMenu();
         isRestarting=true;
-        if (gearObject) gearObject.SetActive(false);
         if (restartNotice) restartNotice.SetActive(true);
         restartScenePath=scene.path;
         restartPlayerId=PlayerPrefs.GetString("AM.Royal.PlayerId","");
@@ -133,7 +129,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
             SceneManager.sceneLoaded-=CompleteFreshRestart;
             restartScenePath=restartPlayerId=null;
             isRestarting=false;
-            if (gearObject) gearObject.SetActive(true);
             if (restartNotice) restartNotice.SetActive(false);
             Debug.LogError("Cannot restart adventure: "+e.Message);
         }
@@ -142,10 +137,12 @@ public sealed class AadthiGameSettings : MonoBehaviour
     {
         if (scene.path!=restartScenePath) return;
         SceneManager.sceneLoaded-=CompleteFreshRestart;
-        TempleGuardianMission.ResetAdventureProgress();
+        // Reloading returns to the saved puzzle checkpoint when one exists.
+        // Only New Game in the main menu replaces saved adventure progress.
+        if(!AadthiMarai.Royal.RoyalAdventureSaveStore.TryLoad(restartPlayerId,out var saved) ||
+           !AadthiMarai.Royal.RoyalAdventureCheckpoint.HasCompletedFirstPuzzle(saved.checkpointJson))
+            TempleGuardianMission.ResetAdventureProgress();
         AadthiMarai.Royal.RoyalAdventureSession.TakePendingLaunch();
-        if(!string.IsNullOrEmpty(restartPlayerId))
-            AadthiMarai.Royal.RoyalAdventureSaveStore.Clear(restartPlayerId);
         restartScenePath=restartPlayerId=null;
     }
     public void AskExit() { if(confirm) confirm.SetActive(true); }
@@ -161,6 +158,8 @@ public sealed class AadthiGameSettings : MonoBehaviour
     public void ConfirmExit()
     {
         if(isPaused) Resume();
+        var checkpoint=FindAnyObjectByType<AadthiMarai.Royal.RoyalAdventureCheckpoint>();
+        if(checkpoint)checkpoint.SaveBeforeExit();
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying=false;
 #else
@@ -171,7 +170,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
     {
         MenuVisible=false;
         if(isPaused) { Time.timeScale=previousTimeScale; AudioListener.pause=previousAudioPause; }
-        if (gearSprite) { var tex=gearSprite.texture; Destroy(gearSprite); if(tex) Destroy(tex); }
     }
     void BuildUi()
     {
@@ -180,11 +178,6 @@ public sealed class AadthiGameSettings : MonoBehaviour
         var canvas=canvasObject.GetComponent<Canvas>(); canvas.renderMode=RenderMode.ScreenSpaceOverlay; canvas.sortingOrder=250;
         var scaler=canvasObject.GetComponent<UnityEngine.UI.CanvasScaler>(); scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize; scaler.referenceResolution=new Vector2(1920,1080); scaler.matchWidthOrHeight=.5f;
         var root=canvasObject.transform;
-        var gear=CreateButton(root,"SettingsButton","",new Vector2(1,1),new Vector2(-46,-46),new Vector2(62,62),OpenMenu);
-        gearObject=gear.gameObject;
-        gearSprite=MakeGear();
-        var icon=Panel(gear.transform,"SettingsIcon",Color.white,new Vector2(.5f,.5f),Vector2.zero,new Vector2(32,32));
-        icon.GetComponent<UnityEngine.UI.Image>().sprite=gearSprite;
         var menuRect=Panel(root,"SettingsPanel",Background,new Vector2(1,1),new Vector2(-16,-88),new Vector2(314,550));
         menu=menuRect.gameObject;
         Panel(menuRect,"GoldRule",Accent,new Vector2(.5f,1),new Vector2(0,-2),new Vector2(314,3));
@@ -200,12 +193,11 @@ public sealed class AadthiGameSettings : MonoBehaviour
         musicSlider=CreateVolumeSlider(menuRect,"MusicVolumeSlider",-179);
         float savedMusic=Mathf.Clamp01(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));musicSlider.SetValueWithoutNotify(savedMusic);UpdateMusicLabel(savedMusic);
         musicSlider.onValueChanged.AddListener(SetMusic);
-        var stop=CreateButton(menuRect,"StopButton","STOP",new Vector2(.5f,1),new Vector2(0,-237),new Vector2(264,50),ToggleStop);
-        stopLabel=stop.GetComponentInChildren<TMP_Text>();
+        CreateButton(menuRect,"ResumeButton","RESUME",new Vector2(.5f,1),new Vector2(0,-237),new Vector2(264,50),CloseMenu);
         CreateButton(menuRect,"RestartButton","RESTART",new Vector2(.5f,1),new Vector2(0,-302),new Vector2(264,50),RestartGame);
         CreateButton(menuRect,"ControlsButton","CONTROLS",new Vector2(.5f,1),new Vector2(0,-367),new Vector2(264,50),OpenControls);
         CreateButton(menuRect,"ExitButton","EXIT",new Vector2(.5f,1),new Vector2(0,-432),new Vector2(264,50),AskExit);
-        Label(menuRect,"Help","ESC  ·  CLOSE MENU",new Vector2(.5f,0),new Vector2(0,22),new Vector2(250,20),14,TextAlignmentOptions.Center);
+        Label(menuRect,"Help","ESC  ·  RESUME GAME",new Vector2(.5f,0),new Vector2(0,22),new Vector2(250,20),14,TextAlignmentOptions.Center);
         menu.SetActive(false);
         BuildControls(root);
         var overlay=Panel(root,"ExitConfirmation",new Color(0,0,0,.72f),new Vector2(.5f,.5f),Vector2.zero,Vector2.zero);
@@ -313,18 +305,4 @@ public sealed class AadthiGameSettings : MonoBehaviour
         background.GetComponent<UnityEngine.UI.Image>().raycastTarget=true;
         return slider;
     }
-    static Sprite MakeGear()
-    {
-        const int n=64; var texture=new Texture2D(n,n,TextureFormat.RGBA32,false); texture.name="Settings gear";
-        for(int y=0;y<n;y++) for(int x=0;x<n;x++)
-        {
-            float dx=x-(n-1)*.5f, dy=y-(n-1)*.5f; float radius=Mathf.Sqrt(dx*dx+dy*dy);
-            float angle=Mathf.Atan2(dy,dx); float edge=23f+(Mathf.Cos(angle*8)>0.15f ? 6f : 0f);
-            bool fill=radius<edge && radius>8f;
-            texture.SetPixel(x,y,fill ? TextColor : Color.clear);
-        }
-        texture.Apply(); return Sprite.Create(texture,new Rect(0,0,n,n),new Vector2(.5f,.5f),100);
-    }
 }
-
-

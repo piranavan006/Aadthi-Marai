@@ -24,7 +24,7 @@ namespace AadthiMarai.Royal
         void RefreshPlayback()
         {
             if (!ui || !source || !source.clip) return;
-            bool shouldPlay=(ui.currentScreen=="Account" || ui.currentScreen=="PlayOptions" || ui.currentScreen=="NewGameConfirm") && SceneManager.GetActiveScene().path==loginScenePath;
+            bool shouldPlay=(ui.currentScreen=="Home" || ui.currentScreen=="PlayOptions" || ui.currentScreen=="NewGameConfirm") && SceneManager.GetActiveScene().path==loginScenePath;
             if (shouldPlay && !source.isPlaying) source.Play();
             else if (!shouldPlay && source.isPlaying) source.Stop();
         }
