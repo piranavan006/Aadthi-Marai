@@ -161,6 +161,7 @@ public class RoyalUI : MonoBehaviour {
   if(play){play.gameObject.SetActive(true);var r=(RectTransform)play.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-25f);}
   if(how){how.gameObject.SetActive(true);var r=(RectTransform)how.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-159f);}
   foreach(var name in new[]{"SettingsButton","ExitButton"}){var button=Find<UnityEngine.UI.Button>(name);if(button)button.gameObject.SetActive(false);}
+  SaveAudio(); PlayerPrefs.Save(); ConfigureGuide(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();if(!setup||setup.IsOnboarded)Show("PlayOptions");}
  }
  void ConfigureGuide() {
   if(!guide)return;

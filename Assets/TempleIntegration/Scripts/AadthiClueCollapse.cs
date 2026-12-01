@@ -23,6 +23,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
     sealed class Sconce { public Transform root; public Vector3 origin; public int column; public bool portable; }
     readonly List<Sconce> sconces=new List<Sconce>();
     sealed class RoomPiece { public Transform root; public Vector3 start, end; public Quaternion endRotation; public float begins, duration; public Collider settledCollider; }
+    sealed class RoomPiece { public Transform root; public Vector3 start, end; public Quaternion endRotation; public float begins, duration; }
     readonly List<RoomPiece> roomPieces=new List<RoomPiece>();
     readonly List<Transform> supports=new List<Transform>();
     readonly List<Vector3> supportPositions=new List<Vector3>();
@@ -143,6 +144,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
         for(int x=0;x<4;x++)for(int z=0;z<4;z++)
         {
             bool falling=true;
+            bool falling=(x+z)%2==0;
             var go=GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name=falling?"Falling broken ceiling stone":"Surviving cracked ceiling panel";
             go.transform.SetParent(transform,true);
@@ -227,6 +229,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
             // it in the batched hall mesh makes a black spiked shape float
             // where the column used to stand after the room collapses.
             if(Mathf.Abs(centre.x-ColumnsX[i%5])<1.7f && Mathf.Abs(centre.z-z)<1.7f)return i;
+            if(Mathf.Abs(centre.x-ColumnsX[i%5])<1.3f && Mathf.Abs(centre.z-z)<1.3f)return i;
         }
         return -1;
     }
@@ -234,6 +237,7 @@ public sealed class AadthiClueCollapse : MonoBehaviour
     {
         float z=column<5?509.4f:523.7f;
         return Mathf.Abs(p.x-ColumnsX[column%5])<1.9f && Mathf.Abs(p.z-z)<1.9f;
+        return Mathf.Abs(p.x-ColumnsX[column%5])<1.5f && Mathf.Abs(p.z-z)<1.5f;
     }
     static void AddVertex(Fragment part,int sub,int index,Vector3 world,Vector3[] normals,Vector2[] uv,Matrix4x4 normalMatrix)
     {

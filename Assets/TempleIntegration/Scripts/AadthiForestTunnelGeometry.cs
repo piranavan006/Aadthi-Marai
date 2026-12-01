@@ -128,6 +128,16 @@ public static class AadthiForestTunnelGeometry
                 tangent.y=0;tangent.Normalize();
                 var across=Vector3.Cross(Vector3.up,tangent).normalized*sign;
                 var inner=p+across*3.50f;var outer=p+across*8.0f;
+        foreach (int end in new[]{0,1}) foreach (int sign in new[]{-1,1}) {
+            var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+            for(int i=0;i<path.Count;i++) {
+                var p=path[i].p;
+                bool onRamp=end==0 ? p.x>=-338.5f : p.x<=-382.5f;
+                if(!onRamp)continue;
+                var tangent=path[Mathf.Min(i+1,path.Count-1)].p-path[Mathf.Max(i-1,0)].p;
+                tangent.y=0;tangent.Normalize();
+                var across=Vector3.Cross(Vector3.up,tangent).normalized*sign;
+                var inner=p+across*3.70f;var outer=p+across*8.0f;
                 float innerTop=Mathf.Max(p.y+2f,groundHeight(inner.x,inner.z)+1.15f);
                 float outerTop=Mathf.Max(p.y+.15f,groundHeight(outer.x,outer.z)+.15f);
                 float bottom=Mathf.Min(p.y-1.2f,Mathf.Min(innerTop,outerTop)-1.2f);
@@ -137,6 +147,8 @@ public static class AadthiForestTunnelGeometry
                 vertices.Add(new Vector3(outer.x,bottom,outer.z));
                 uv.Add(new Vector2(bankPath[i].d*.2f,0));uv.Add(new Vector2(bankPath[i].d*.2f,1));
                 uv.Add(new Vector2(bankPath[i].d*.2f,2));uv.Add(new Vector2(bankPath[i].d*.2f,3));
+                uv.Add(new Vector2(path[i].d*.2f,0));uv.Add(new Vector2(path[i].d*.2f,1));
+                uv.Add(new Vector2(path[i].d*.2f,2));uv.Add(new Vector2(path[i].d*.2f,3));
                 if(vertices.Count>4) {
                     int a=vertices.Count-8,b=vertices.Count-4;
                     for(int k=0;k<4;k++) {int next=(k+1)%4;triangles.AddRange(new[]{a+k,b+k,a+next,a+next,b+k,b+next});}
@@ -259,6 +271,7 @@ public static class AadthiForestTunnelGeometry
                     floorPoint.y+=(entranceHeight-(exit+.08f))*remaining;
                 }
                 floorV.Add(floorPoint);
+                floorV.Add(current.p+across*lateral+Vector3.up*lift);
                 floorUv.Add(new Vector2(current.d*.26f,j*.48f));
             }
             if(i==0)continue;
@@ -284,6 +297,8 @@ public static class AadthiForestTunnelGeometry
         BuildEntranceBanks(parent,path,rock,groundHeight);
         BuildSolidEntranceSides(parent,path,rock,groundHeight);
         SealSideVoids(parent,rock,groundHeight);
+        BuildEntranceBanks(parent,path,rock,groundHeight);
+        BuildSolidEntranceSides(parent,path,rock,groundHeight);
         // Dim, local reflected light keeps the floor readable without turning the cave bright.
         for(int i=24;i<path.Count-15;i+=38) {
             var lightObj=new GameObject("Dim reflected cave light");lightObj.transform.SetParent(parent,false);

@@ -152,6 +152,8 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
     {
         if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil||(won&&rewardDropped&&!rewardPickup))return;
         string message=won?"பாதை திறந்தது  •  எலும்புக்கூட்டின் அருகில் T: மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்":"இறந்தவர்கள் எழுகின்றனர்  •  வாயிலைத் திறக்க அனைத்து எலும்புக்கூடுகளையும் வெல்லுங்கள்";
+        if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil)return;
+        string message=won?"பாதை திறந்தது  •  T: மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்":"இறந்தவர்கள் எழுகின்றனர்  •  வாயிலைத் திறக்க அனைத்து எலும்புக்கூடுகளையும் வெல்லுங்கள்";
         float w=Mathf.Min(650f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-155f,w,48f),message,16);
     }
 }
@@ -196,6 +198,7 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
         }
         rumble=AudioClip.Create("Rolling stone rumble",data.Length,1,rate,false);rumble.SetData(data,0);audioSource.clip=rumble;audioSource.Play();
         stoneImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact") ?? Resources.Load<AudioClip>("GuardianAudio/StoneFootstep");nextStoneImpact=Time.time+Random.Range(.35f,.75f);
+        stoneImpact=Resources.Load<AudioClip>("GuardianAudio/StoneFootstep");nextStoneImpact=Time.time+Random.Range(.35f,.75f);
         var dustObject=new GameObject("Dust from rolling stone");dustObject.transform.SetParent(transform,false);dustObject.transform.localPosition=Vector3.down*(radius*.74f);
         var particles=dustObject.AddComponent<ParticleSystem>();var main=particles.main;main.loop=true;main.startLifetime=.9f;main.startSpeed=.7f;main.startSize=.55f;main.startColor=new Color(.54f,.48f,.38f,.45f);main.simulationSpace=ParticleSystemSimulationSpace.World;
         var emission=particles.emission;emission.rateOverTime=16f;var shape=particles.shape;shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=35f;shape.radius=.65f;

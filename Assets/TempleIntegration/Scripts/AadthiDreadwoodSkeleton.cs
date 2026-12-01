@@ -81,6 +81,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     bool struck,riseStarted,mountainWarrior,attackSoundPlayed;
     float motionOffset, stridePhase, nextFootRattle;
     int lastGroundedFoot;
+    bool struck,riseStarted;
     public bool IsDead=>state==State.Dead;
     public float Health=>health;
     public bool HasEmerged=>state!=State.Rising;

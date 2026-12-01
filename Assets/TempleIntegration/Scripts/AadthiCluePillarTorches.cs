@@ -14,6 +14,7 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
     AadthiHeroMovement hero;
     bool placed,placing,entryHintShown;
     float entryHintUntil;
+    bool placed,placing;
     int placementIndex;
     public int PlacedSconceIndex => placementIndex;
     AadthiPortableTorch pendingTorch;
@@ -192,6 +193,9 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
             AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.75f,width,48f),AadthiPortableTorch.IsCarried ?
                 "அறையை ஒளிரச் செய்ய தீப்பந்தத்தை ஒரு தூணில் வையுங்கள்." :
                 "வெளியே உள்ள தீப்பந்தத்தை [K] அழுத்தி எடுத்துவந்து தூணில் வையுங்கள்.",16);
+        if(!CanPlace())return;
+        var style=new GUIStyle(GUI.skin.box){fontSize=16,alignment=TextAnchor.MiddleCenter};
+        AadthiTamilGUI.Box(new Rect(Screen.width*.5f-220,Screen.height*.75f,440,42),"[F] தீப்பந்தத்தைத் தூணில் வைக்கவும்");
     }
     void OnDestroy(){foreach(var material in materials)if(material)Destroy(material);}
 }
