@@ -34,21 +34,29 @@ public sealed class AadthiMedkit : MonoBehaviour
         hero = GetComponent<AadthiHeroMovement>();
     }
 
-    public static void DropFromBear(Transform bear, AadthiHeroMovement player)
+    public void RestoreCheckpoint(int count,bool hasBridgeClue)
     {
-        if (!bear || !player || !player.GetComponent<JungleHealth>()) return;
+        Count=Mathf.Clamp(count,0,999);HasBridgeClue=hasBridgeClue;
+    }
+    public static AadthiMedkitPickup DropFromBear(Transform bear, AadthiHeroMovement player)
+        => DropFromEncounter(bear, player);
+
+    public static AadthiMedkitPickup DropFromEncounter(Transform source, AadthiHeroMovement player)
+    {
+        if (!source || !player || !player.GetComponent<JungleHealth>()) return null;
         var inventory = player.GetComponent<AadthiMedkit>();
         if (!inventory) inventory = player.gameObject.AddComponent<AadthiMedkit>();
-        var drop = new GameObject("Bear Medkit Pickup").AddComponent<AadthiMedkitPickup>();
-        drop.Initialize(bear, inventory);
+        var drop = new GameObject("Encounter supplies and bridge clue").AddComponent<AadthiMedkitPickup>();
+        drop.Initialize(source, inventory);
+        return drop;
     }
 
     public void Collect()
     {
         Count += 2;
         HasBridgeClue = true;
-        clueUntil = Time.unscaledTime + 11f;
-        ShowMessage("2 MEDKITS + ANCIENT BRIDGE CLUE  •  Q: HEAL  •  C: READ CLUE");
+        clueUntil = 0f;
+        ShowMessage("2 மருத்துவப் பெட்டிகளும் பாலத்தின் பழங்காலக் குறிப்பும் சேகரிக்கப்பட்டன  •  C: குறிப்பு");
     }
 
     public bool TryUse()
@@ -56,12 +64,12 @@ public sealed class AadthiMedkit : MonoBehaviour
         if (Count <= 0 || !health || health.IsDefeated || !hero || hero.IsDead) return false;
         if (health.CurrentHealth >= health.maximumHealth)
         {
-            ShowMessage("HEALTH FULL  •  Medkit saved");
+            ShowMessage("உடல்நலம் முழுமையாக உள்ளது  •  மருத்துவப் பெட்டி சேமிக்கப்பட்டது");
             return false;
         }
         if (!health.Heal(150f)) return false;
         Count--;
-        ShowMessage("MEDKIT USED  •  Health restored");
+        ShowMessage("மருத்துவப் பெட்டி பயன்படுத்தப்பட்டது  •  உடல்நலம் மீண்டது");
         return true;
     }
 
@@ -87,7 +95,7 @@ public sealed class AadthiMedkit : MonoBehaviour
             var clueBox = new Rect((Screen.width-w)*.5f, Screen.height*.20f, w, 100f);
             GUI.Box(clueBox, GUIContent.none);
             var clueStyle = new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter, wordWrap=true, fontSize=16 };
-            GUI.Label(clueBox, "ANCIENT BRIDGE CLUE\n\nFirst comes daylight; then the night rises; last the serpent wakes.\nPress C to read this clue again.", clueStyle);
+            AadthiTamilGUI.Label(clueBox, "பாலத்தின் பழங்காலக் குறிப்பு\n\nமுதலில் பகலொளி; பின் இரவு எழும்; கடைசியில் பாம்பு விழித்தெழும்.\nமீண்டும் படிக்க C அழுத்தவும்.", 16);
         }
         if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
         const float rightInset = 88f;
@@ -98,8 +106,8 @@ public sealed class AadthiMedkit : MonoBehaviour
         GUI.Box(new Rect(Screen.width - width - rightInset, 18f, width, 55f), GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
-        string text = Time.unscaledTime < messageUntil ? message : "MEDKIT  " + Count + "    •    Q  HEAL";
-        GUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, style);
+        string text = Time.unscaledTime < messageUntil ? message : "மருத்துவப் பெட்டி  " + Count + "    •    Q  சிகிச்சை";
+        AadthiTamilGUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, 15);
         GUI.color = old;
     }
 }
@@ -112,16 +120,16 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
     bool collected;
     Material caseMaterial, crossMaterial, handleMaterial, clueMaterial;
 
-    public void Initialize(Transform bear, AadthiMedkit owner)
+    public void Initialize(Transform source, AadthiMedkit owner)
     {
         inventory = owner;
-        // Drop beside the bear rather than under its body or player capsule.
-        Vector3 position = bear.position + bear.right * 1.1f;
+        // Place the supplies beside the defeated enemy, clear of its body.
+        Vector3 position = source.position + source.right * 1.1f;
         var hits = Physics.RaycastAll(position + Vector3.up * 4f, Vector3.down, 10f, ~0, QueryTriggerInteraction.Ignore);
         System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
         foreach (var hit in hits)
         {
-            if (hit.collider.transform.IsChildOf(bear) || hit.collider.transform.IsChildOf(owner.transform)) continue;
+            if (hit.collider.transform.IsChildOf(source) || hit.collider.transform.IsChildOf(owner.transform)) continue;
             if (hit.normal.y < .5f) continue;
             position.y = hit.point.y;
             break;
@@ -204,7 +212,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         GUI.Box(box, GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15 };
-        GUI.Label(box, "T  CLAIM MEDKITS + BRIDGE CLUE", style);
+        AadthiTamilGUI.Label(box, "T  மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்", 15);
         GUI.color = old;
     }
     void OnDestroy()

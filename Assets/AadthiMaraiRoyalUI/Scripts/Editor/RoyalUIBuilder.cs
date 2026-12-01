@@ -197,9 +197,8 @@ public static class RoyalUIBuilder {
   var content=Rect("Content",viewport,0,0,922,700);content.anchorMin=new Vector2(0,1);content.anchorMax=new Vector2(1,1);content.pivot=new Vector2(.5f,1);content.anchoredPosition=Vector2.zero;content.sizeDelta=new Vector2(-18,0);
   var layout=content.gameObject.AddComponent<UnityEngine.UI.VerticalLayoutGroup>();layout.spacing=9;layout.childControlHeight=true;layout.childForceExpandHeight=false;layout.childControlWidth=true;layout.childForceExpandWidth=true;layout.padding=new RectOffset(8,8,8,8);
   var fitter=content.gameObject.AddComponent<UnityEngine.UI.ContentSizeFitter>();fitter.verticalFit=UnityEngine.UI.ContentSizeFitter.FitMode.PreferredSize;
-  string[] keys={"W / A / S / D","Left Shift + WASD","Space","F","1","2","3","R","C + Shift"};
-  string[] actions={"walk","run","jump","interact","torch","gun","hands","reload","slide"};
-  for(int i=0;i<keys.Length;i++){var row=Img("Control_"+actions[i],content,0,0,900,66,new Color(.92f,.84f,.63f),palm);row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight=68;Txt("ControlKey",row.transform,keys[i],-270,0,325,55,23,ink,false);L(actions[i],row.transform,45,0,300,55,25,false);L("planned",row.transform,334,0,190,55,18);}
+  var entries=AadthiControlsCatalog.Entries;
+  for(int i=0;i<entries.Length;i++){var row=Img("Control_"+i,content,0,0,900,66,new Color(.92f,.84f,.63f),palm);row.gameObject.AddComponent<UnityEngine.UI.LayoutElement>().preferredHeight=68;Txt("ControlKey",row.transform,entries[i].key,-260,0,300,55,21,ink,false);Txt("ControlAction",row.transform,entries[i].Description(ui.language),155,0,470,55,23,ink,false);}
   scroll.viewport=viewport;scroll.content=content;
   // Visible scrollbar and mouse/touch drag support.
   var bar=Img("ScrollBar",scrollRoot,465,0,8,430,new Color(.37f,.27f,.13f,.4f));var sb=bar.gameObject.AddComponent<UnityEngine.UI.Scrollbar>();var handle=Img("Handle",bar.transform,0,0,8,80,gold);bar.raycastTarget=true;handle.raycastTarget=true;sb.handleRect=(RectTransform)handle.transform;sb.targetGraphic=handle;sb.direction=UnityEngine.UI.Scrollbar.Direction.BottomToTop;scroll.verticalScrollbar=sb;

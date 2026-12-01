@@ -65,7 +65,7 @@ public sealed class AadthiClueStonePuzzle : MonoBehaviour
         bool inside=p.x>-112.8f && p.x< -91.2f && Mathf.Abs(p.z-515.5f)<10f && Mathf.Abs(p.y-1f)<3f;
         if(!inside)return;
         if(enteredAt<0f)enteredAt=Time.time;
-        if(carried>=0 && Keyboard.current!=null && Keyboard.current.eKey.wasPressedThisFrame){message="Place the stone before drawing the katana.";messageUntil=Time.time+2.5f;}
+        if(carried>=0 && Keyboard.current!=null && Keyboard.current.eKey.wasPressedThisFrame){message="வாளை எடுக்கும் முன் கல்லை வைக்கவும்.";messageUntil=Time.time+2.5f;}
         if(Solved || Keyboard.current==null || !Keyboard.current.fKey.wasPressedThisFrame)return;
         if(carried<0){int i=Nearest(Sources,p,false);if(i>=0)Pick(i);}
         else {int i=Nearest(Slots,p,true);if(i>=0)Place(i);}
@@ -80,17 +80,17 @@ public sealed class AadthiClueStonePuzzle : MonoBehaviour
     public bool Pick(int index)
     {
         if(index<0 || index>=3 || carried>=0 || placed[index] || Solved || !stones[index])return false;
-        if(hero && (hero.IsKatanaDrawn || hero.IsKatanaBusy)){message="Sheathe the katana with E before picking up a stone.";messageUntil=Time.time+3f;return false;}
+        if(hero && (hero.IsKatanaDrawn || hero.IsKatanaBusy)){message="கல்லை எடுக்கும் முன் E அழுத்தி வாளை உறையில் இடவும்.";messageUntil=Time.time+3f;return false;}
         carried=index;IsCarryingStone=true;stones[index].transform.SetParent(carryAnchor,true);
-        message="Carry the stone to its matching shape on the altar.";messageUntil=Time.time+3f;return true;
+        message="கல்லைப் பொருந்தும் வடிவமுள்ள பீடத்திற்குக் கொண்டு செல்லவும்.";messageUntil=Time.time+3f;return true;
     }
     public bool Place(int slot)
     {
         if(slot<0 || slot>=3 || carried<0 || placed[slot] || Solved)return false;
-        if(slot!=carried){message="This stone does not fit. Try another shape.";messageUntil=Time.time+2.5f;return false;}
+        if(slot!=carried){message="இந்தக் கல் பொருந்தவில்லை. வேறொரு வடிவத்தை முயற்சிக்கவும்.";messageUntil=Time.time+2.5f;return false;}
         stones[carried].transform.SetParent(transform,true);stones[carried].transform.position=Slots[slot]+Vector3.up*.10f;
         stones[carried].transform.rotation=Quaternion.identity;placed[slot]=true;carried=-1;IsCarryingStone=false;completed++;
-        message=Solved?"The floor breaks. A fragment rises behind you.":"The stone fits.";messageUntil=Time.time+(Solved?5f:3f);return true;
+        message=Solved?"தரை உடைகிறது. பின்னால் ஒரு துண்டு மேலே வருகிறது.":"கல் பொருந்திவிட்டது.";messageUntil=Time.time+(Solved?5f:3f);return true;
     }
     void LateUpdate()
     {
@@ -103,10 +103,10 @@ public sealed class AadthiClueStonePuzzle : MonoBehaviour
     {
         if(!hero || hero.IsDead || hero.UiInputBlocked || !AadthiClueChamberDoor.IsBroken || (map && map.IsOpen))return;
         var p=hero.transform.position;if(p.x<=-112.8f || p.x>=-91.2f || Mathf.Abs(p.z-515.5f)>=10f || Mathf.Abs(p.y-1f)>=3f)return;
-        string hint=Time.time<messageUntil?message:!Solved && enteredAt>=0 && Time.time-enteredAt<7f?"Match the three stone shapes to the altar.":"";
-        if(!Solved && carried<0 && Nearest(Sources,p,false)>=0)hint=hero.IsKatanaDrawn?"[E] SHEATHE KATANA TO PICK UP STONE":hero.IsKatanaBusy?"WAIT TO PICK UP STONE":"[F] PICK UP STONE";
-        else if(!Solved && carried>=0 && Nearest(Slots,p,true)>=0)hint="[F] FIT STONE INTO ALTAR";
-        if(!string.IsNullOrEmpty(hint)){float w=Mathf.Min(600f,Screen.width-20f);GUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-150f,w,40f),hint);}
+        string hint=Time.time<messageUntil?message:!Solved && enteredAt>=0 && Time.time-enteredAt<7f?"மூன்று கற்களையும் பீடத்தின் வடிவங்களுடன் பொருத்தவும்.":"";
+        if(!Solved && carried<0 && Nearest(Sources,p,false)>=0)hint=hero.IsKatanaDrawn?"[E] வாளை உறையில் இட்டுக் கல்லை எடுக்கவும்":hero.IsKatanaBusy?"கல்லை எடுக்கச் சிறிது காத்திருக்கவும்":"[F] கல்லை எடுக்கவும்";
+        else if(!Solved && carried>=0 && Nearest(Slots,p,true)>=0)hint="[F] கல்லைப் பீடத்தில் பொருத்தவும்";
+        if(!string.IsNullOrEmpty(hint)){float w=Mathf.Min(600f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-150f,w,44f),hint);}
     }
     void OnDestroy(){if(carried>=0)IsCarryingStone=false;foreach(var mesh in meshes)if(mesh)Destroy(mesh);if(stone)Destroy(stone);if(inset)Destroy(inset);if(recess)Destroy(recess);}
 }

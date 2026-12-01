@@ -11,15 +11,19 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
     // The encounter is in the clearing immediately before the mountain gate.
     static readonly Vector3 Bend=new Vector3(-260f,3.4f,86f);
     AadthiHeroMovement hero;
+    AadthiMedkitPickup rewardPickup;
     MountainBoarEncounter oldBear;
     Transform leftGate,rightGate;
     GameObject barrier, forwardSeal;
     readonly List<AadthiDreadwoodSkeleton> enemies=new List<AadthiDreadwoodSkeleton>();
+    AadthiDreadwoodSkeleton lastLivingEnemy;
     readonly Vector3[] spawnPositions=new Vector3[EnemyCount];
     bool triggered,won,rewardDropped,boulderSpawned;
     float gateAngle=100f,noticeUntil,nextBoulderAt;
     int bouldersLaunched;
     Collider mountain;
+    AudioSource dangerAudio;
+    AudioClip dangerRumble;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register(){SceneManager.sceneLoaded-=Install;SceneManager.sceneLoaded+=Install;}
@@ -31,6 +35,7 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
     }
     void Start()
     {
+        AadthiEncounterAudio.Prewarm();
         hero=FindAnyObjectByType<AadthiHeroMovement>();
         oldBear=FindAnyObjectByType<MountainBoarEncounter>();
         if(oldBear)
@@ -56,22 +61,32 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
         if(!triggered && delta.sqrMagnitude<10f*10f && p.z<95.5f && Mathf.Abs(p.y-Bend.y)<4f && PrepareBendSpawnPoints())
         {
             triggered=true;noticeUntil=Time.time+9f;SpawnEnemies();
+            StartDangerSound();
+            if(leftGate || rightGate) AadthiEncounterAudio.Play(leftGate?leftGate.position:Bend,AadthiEncounterAudio.Cue.GateClose,.9f);
         }
         if(triggered&&!won)
         {
             bool alive=false;
-            foreach(var enemy in enemies)if(enemy&&!enemy.IsDead){alive=true;break;}
+            foreach(var enemy in enemies)if(enemy&&!enemy.IsDead){alive=true;lastLivingEnemy=enemy;break;}
             if(!alive && enemies.Count==EnemyCount)
             {
                 won=true;noticeUntil=Time.time+8f;
+                if(dangerAudio)dangerAudio.Stop();
+                if(leftGate || rightGate) AadthiEncounterAudio.Play(leftGate?leftGate.position:Bend,AadthiEncounterAudio.Cue.GateOpen,.85f);
                 if(barrier)barrier.SetActive(false);if(forwardSeal)forwardSeal.SetActive(false);
-                if(!rewardDropped){rewardDropped=true;transform.position=hero.transform.position;AadthiMedkit.DropFromBear(transform,hero);}
+                if(!rewardDropped)
+                {
+                    // The final defeated skeleton carries the medical supplies and clue.
+                    var source=lastLivingEnemy ? lastLivingEnemy.transform : hero.transform;
+                    rewardPickup=AadthiMedkit.DropFromEncounter(source,hero);
+                    rewardDropped=rewardPickup;
+                }
             }
         }
         if(triggered && !won && barrier && !barrier.activeSelf && gateAngle<25f)barrier.SetActive(true);
         gateAngle=Mathf.MoveTowards(gateAngle,triggered&&!won?0f:100f,100f*Time.deltaTime);SetGate(gateAngle);
-        // Rolling stone arrives later on the climb, after the encounter has been cleared.
-        if(won&&!boulderSpawned && p.z>112f && p.z<131f && p.y>15f && p.y<34f)
+        // Start the wave as the hero enters the climb, after the gate fight.
+        if(won&&!boulderSpawned && p.z>95.5f && p.z<105f && p.x>-277f && p.x<-247f && p.y>2f && p.y<13f)
         {
             boulderSpawned=true;nextBoulderAt=Time.time;
         }
@@ -111,47 +126,76 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
         for(int i=0;i<EnemyCount;i++)
         {
             var go=new GameObject("Mountain skeletal warrior "+(i+1));go.transform.SetParent(transform,false);go.transform.position=spawnPositions[i];
-            var enemy=go.AddComponent<AadthiDreadwoodSkeleton>();enemy.Initialize(hero,i*.24f);enemies.Add(enemy);
+            var enemy=go.AddComponent<AadthiDreadwoodSkeleton>();enemy.Initialize(hero,i*.24f,true);enemies.Add(enemy);
         }
     }
+    void StartDangerSound()
+    {
+        // One shared spatial low rumble avoids stacking eleven loud loops.
+        const int rate=22050;var samples=new float[rate*4];var random=new System.Random(9284);
+        float low=0f;
+        for(int i=0;i<samples.Length;i++)
+        {
+            float t=i/(float)rate,n=(float)random.NextDouble()*2f-1f;
+            low+=(n-low)*.012f;
+            float fade=Mathf.Clamp01(Mathf.Min(i,samples.Length-1-i)/(rate*.3f));
+            float pulse=.72f+.16f*Mathf.Sin(t*Mathf.PI*.5f);
+            samples[i]=Mathf.Clamp((low*.7f+Mathf.Sin(2f*Mathf.PI*43f*t)*.07f)*pulse*fade,-.8f,.8f);
+        }
+        dangerRumble=AudioClip.Create("Mountain skeleton ominous rumble",samples.Length,1,rate,false);dangerRumble.SetData(samples,0);
+        var sound=new GameObject("Skeleton encounter danger atmosphere");sound.transform.SetParent(transform,false);sound.transform.position=Bend;
+        dangerAudio=sound.AddComponent<AudioSource>();dangerAudio.clip=dangerRumble;dangerAudio.loop=true;dangerAudio.spatialBlend=.75f;
+        dangerAudio.minDistance=8f;dangerAudio.maxDistance=42f;dangerAudio.volume=.34f;dangerAudio.Play();
+    }
+    void OnDestroy(){if(dangerAudio)dangerAudio.Stop();if(dangerRumble)Destroy(dangerRumble);}
     void OnGUI()
     {
-        if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil)return;
-        string message=won?"THE PATH IS OPEN  •  T: CLAIM MEDKITS AND BRIDGE CLUE":"THE DEAD RISE  •  DEFEAT ALL SKELETONS TO OPEN THE GATE";
-        float w=Mathf.Min(650f,Screen.width-20f);GUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-155f,w,40f),message);
+        if(!hero||hero.IsDead||AadthiGameSettings.MenuVisible||Time.time>=noticeUntil||(won&&rewardDropped&&!rewardPickup))return;
+        string message=won?"பாதை திறந்தது  •  எலும்புக்கூட்டின் அருகில் T: மருத்துவப் பெட்டிகளையும் பாலக் குறிப்பையும் எடுக்கவும்":"இறந்தவர்கள் எழுகின்றனர்  •  வாயிலைத் திறக்க அனைத்து எலும்புக்கூடுகளையும் வெல்லுங்கள்";
+        float w=Mathf.Min(650f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-155f,w,48f),message,16);
     }
 }
 
 // Follow the existing downhill switchback, rotating the rough stone as it descends.
 public sealed class AadthiMountainBoulder : MonoBehaviour
 {
-    static readonly Vector3[] Route={new Vector3(-240.3f,25f,123.9f),new Vector3(-284.65f,12.96f,109.8f),new Vector3(-260f,3.44f,95.3f)};
-    AadthiHeroMovement hero;JungleHealth health;Collider ground;Transform visual;Material stone;Mesh mesh;
-    int segment;float progress,speed=5f,radius=1.55f,laneOffset,nextChip;bool hit,isFinal; AudioClip rumble; AudioSource audioSource; Material dustMaterial; Texture2D dustTexture;
+    // Waypoint 4 is the actual summit; follow the ascent in reverse.
+    static readonly Vector3[] Route={new Vector3(-280f,40f,138f),new Vector3(-240f,25f,124f),new Vector3(-285f,13f,110f),new Vector3(-260f,3.44f,96f)};
+    AadthiHeroMovement hero;JungleHealth health;Collider ground;Transform visual;Material stone;Mesh mesh;Vector3[] shapeVertices;
+    int segment,variant;float progress,speed=5f,radius=1.55f,nextChip,nextStoneImpact;bool hit,isFinal; AudioClip rumble,stoneImpact; AudioSource audioSource; Material dustMaterial; Texture2D dustTexture;
     public void Initialize(AadthiHeroMovement target,Collider terrain,int sequence=0)
     {
         hero=target;health=target?target.GetComponent<JungleHealth>():null;ground=terrain;
-        int variant=Mathf.Clamp(sequence,0,4);
-        radius=new[]{1.15f,1.38f,1.64f,1.95f,2.35f}[variant];
-        laneOffset=new[]{-.35f,.3f,-.25f,.25f,0f}[variant];
+        variant=Mathf.Clamp(sequence,0,4);
+        // Leave a dodge lane on the opposite side of the narrow path.
+        radius=new[]{1.95f,2.10f,2.25f,2.45f,2.60f}[variant];
         isFinal=variant==4;nextChip=Time.time+.65f;
         speed=5f+variant*.18f;
         visual=new GameObject("Rough rolling rock").transform;visual.SetParent(transform,false);
         var primitive=GameObject.CreatePrimitive(PrimitiveType.Sphere);mesh=Instantiate(primitive.GetComponent<MeshFilter>().sharedMesh);Destroy(primitive);
         var verts=mesh.vertices;
         for(int i=0;i<verts.Length;i++){var v=verts[i];float n=Mathf.PerlinNoise(v.x*4.2f+3f+variant*3.7f,v.y*4.2f+v.z*3f+8f+variant*5.1f);verts[i]=v*(.84f+.31f*n);}
-        mesh.vertices=verts;mesh.RecalculateNormals();mesh.RecalculateBounds();
+        mesh.vertices=verts;shapeVertices=verts;mesh.RecalculateNormals();mesh.RecalculateBounds();
         visual.gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;
         var renderer=visual.gameObject.AddComponent<MeshRenderer>();
         var src=System.Array.Find(Resources.FindObjectsOfTypeAll<Material>(),m=>m&&m.name=="MountainGranite");
         var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");
         if(src)stone=new Material(src);else if(shader)stone=new Material(shader){color=new Color(.37f,.35f,.31f)};
         renderer.sharedMaterial=stone;visual.localScale=Vector3.one*(radius*2f);
-        transform.position=Ground(Route[0]+RouteSide(0)*laneOffset)+Vector3.up*radius;
-        audioSource=gameObject.AddComponent<AudioSource>();audioSource.spatialBlend=.65f;audioSource.minDistance=8f;audioSource.maxDistance=60f;audioSource.loop=true;audioSource.volume=.32f;
-        const int rate=22050;var data=new float[rate*2];var random=new System.Random(892);float low=0f;
-        for(int i=0;i<data.Length;i++){float n=(float)random.NextDouble()*2f-1f;low+=(n-low)*.045f;float t=i/(float)rate;data[i]=Mathf.Clamp(low*.8f+Mathf.Sin(t*47f)*.08f,-.8f,.8f);}
+        var start=Ground(Route[0],out var startNormal);transform.position=start+Vector3.up*ContactOffset(startNormal);
+        audioSource=gameObject.AddComponent<AudioSource>();audioSource.spatialBlend=.8f;audioSource.minDistance=18f;audioSource.maxDistance=150f;audioSource.rolloffMode=AudioRolloffMode.Linear;audioSource.loop=true;audioSource.volume=.58f;audioSource.dopplerLevel=.25f;
+        // Low rolling weight, irregular gravel and repeated ground contacts.
+        const int rate=22050;var data=new float[rate*4];var random=new System.Random(892+variant*37);float low=0f,grit=0f;
+        for(int i=0;i<data.Length;i++)
+        {
+            float n=(float)random.NextDouble()*2f-1f;low+=(n-low)*.025f;grit+=(n-grit)*.28f;
+            float t=i/(float)rate;float pulse=Mathf.Pow(Mathf.Max(0f,Mathf.Sin(2f*Mathf.PI*(t*1.35f+.07f*Mathf.Sin(t*1.8f)))),4f);
+            float rumbling=Mathf.Sin(2f*Mathf.PI*(44f*t+.7f*Mathf.Sin(t*1.7f)))*(.10f+.12f*pulse);
+            float fade=Mathf.Clamp01(Mathf.Min(i,data.Length-1-i)/(rate*.12f));
+            data[i]=Mathf.Clamp((low*1.15f+grit*(.08f+.22f*pulse)+rumbling)*fade,-.9f,.9f);
+        }
         rumble=AudioClip.Create("Rolling stone rumble",data.Length,1,rate,false);rumble.SetData(data,0);audioSource.clip=rumble;audioSource.Play();
+        stoneImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact") ?? Resources.Load<AudioClip>("GuardianAudio/StoneFootstep");nextStoneImpact=Time.time+Random.Range(.35f,.75f);
         var dustObject=new GameObject("Dust from rolling stone");dustObject.transform.SetParent(transform,false);dustObject.transform.localPosition=Vector3.down*(radius*.74f);
         var particles=dustObject.AddComponent<ParticleSystem>();var main=particles.main;main.loop=true;main.startLifetime=.9f;main.startSpeed=.7f;main.startSize=.55f;main.startColor=new Color(.54f,.48f,.38f,.45f);main.simulationSpace=ParticleSystemSimulationSpace.World;
         var emission=particles.emission;emission.rateOverTime=16f;var shape=particles.shape;shape.shapeType=ParticleSystemShapeType.Cone;shape.angle=35f;shape.radius=.65f;
@@ -170,28 +214,49 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
         }
         particles.Play();Destroy(gameObject,20f);
     }
-    static Vector3 RouteSide(int index)
+    Vector3 Ground(Vector3 p,out Vector3 normal)
     {
-        var delta=Route[Mathf.Min(index+1,Route.Length-1)]-Route[index];
-        delta.y=0f;return delta.sqrMagnitude>.001f?Vector3.Cross(Vector3.up,delta.normalized):Vector3.right;
-    }
-    Vector3 Ground(Vector3 p)
-    {
-        if(ground&&ground.Raycast(new Ray(new Vector3(p.x,100f,p.z),Vector3.down),out var h,180f))p.y=h.point.y;
+        normal=Vector3.up;
+        if(ground&&ground.Raycast(new Ray(new Vector3(p.x,100f,p.z),Vector3.down),out var h,180f)){p.y=h.point.y;normal=h.normal;}
         return p;
+    }
+    float ContactOffset(Vector3 normal)
+    {
+        // Fit the lowest rotated mesh vertex to the local ground tangent plane.
+        // Near-vertical hits use a safe horizontal approximation.
+        if(normal.y<.35f)normal=Vector3.up;
+        float lowest=float.PositiveInfinity;
+        foreach(var vertex in shapeVertices)
+            lowest=Mathf.Min(lowest,Vector3.Dot(normal,visual.rotation*(vertex*(radius*2f))));
+        return Mathf.Max(0f,-lowest/normal.y);
     }
     void Update()
     {
         if(segment>=Route.Length-1){Destroy(gameObject);return;}
         float dt=Time.deltaTime;speed=Mathf.Min(10f,speed+1.3f*dt);
+        if(audioSource)
+        {
+            audioSource.pitch=Mathf.Lerp(.85f,1.08f,Mathf.InverseLerp(5f,10f,speed));
+            if(stoneImpact&&Time.time>=nextStoneImpact)
+            {
+                audioSource.PlayOneShot(stoneImpact,.28f);
+                nextStoneImpact=Time.time+Random.Range(.65f,1.05f)*Mathf.Lerp(1.1f,.8f,Mathf.InverseLerp(5f,10f,speed));
+            }
+        }
         float length=Vector3.Distance(Route[segment],Route[segment+1]);progress+=speed*dt/Mathf.Max(1f,length);
         while(progress>=1f&&segment<Route.Length-1){progress-=1f;segment++;}
         if(segment>=Route.Length-1){Destroy(gameObject);return;}
         Vector3 previous=transform.position;
-        Vector3 next=Ground(Vector3.Lerp(Route[segment],Route[segment+1],progress)+RouteSide(segment)*laneOffset)+Vector3.up*radius;
-        transform.position=next;
-        Vector3 displacement=next-previous;Vector3 flat=Vector3.ProjectOnPlane(displacement,Vector3.up);
+        Vector3 path=Route[segment+1]-Route[segment];
+        Vector3 side=Vector3.Cross(Vector3.up,Vector3.ProjectOnPlane(path,Vector3.up).normalized);
+        // Weave across the lane but return to the route at each bend, so the
+        // boulder never teleports sideways when the downhill segment changes.
+        float weave=Mathf.Sin(progress*Mathf.PI*4f+variant*.55f)*Mathf.Sin(progress*Mathf.PI)*1.15f;
+        Vector3 groundPoint=Ground(Vector3.Lerp(Route[segment],Route[segment+1],progress)+side*weave,out var groundNormal);
+        Vector3 flat=Vector3.ProjectOnPlane(groundPoint-previous,Vector3.up);
         if(flat.sqrMagnitude>.00001f)visual.rotation=Quaternion.AngleAxis(flat.magnitude/radius*Mathf.Rad2Deg,Vector3.Cross(Vector3.up,flat.normalized))*visual.rotation;
+        Vector3 next=groundPoint+Vector3.up*ContactOffset(groundNormal);
+        transform.position=next;
         if(isFinal && Time.time>=nextChip)
         {
             nextChip=Time.time+Random.Range(.40f,.65f);

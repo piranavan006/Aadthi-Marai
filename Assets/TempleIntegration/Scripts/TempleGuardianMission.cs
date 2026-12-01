@@ -10,6 +10,9 @@ public sealed class TempleGuardianMission : MonoBehaviour
 {
     public static TempleGuardianMission Instance { get; private set; }
     static TempleGuardianProgress progress = new TempleGuardianProgress();
+    // Keep session progress across Unity script/domain reloads while playing.
+    [SerializeField] TempleGuardianProgress reloadProgress;
+    [SerializeField] bool recoveredVisionPending;
     readonly TempleSpiritsTrial trial = new TempleSpiritsTrial();
     readonly Transform[] dials = new Transform[3];
     readonly TextMesh[] labels = new TextMesh[3];
@@ -30,6 +33,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     Material guardianEyeGlow;
     readonly Transform[] macePivots = new Transform[2];
     readonly Quaternion[] maceRest = new Quaternion[2];
+    readonly TempleGuardianLegMotion[] guardianMotion = new TempleGuardianLegMotion[2];
     Vector3 slamTarget;
     GameObject slamWarning;
     Material ancientBladeMaterial, originalBladeMaterial, trailMaterial;
@@ -48,12 +52,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
     string notice;
     float noticeUntil, nextAction, attackWindup;
     int attacker = -1;
-    bool ready, specialEquipped;
+    bool ready, specialEquipped, swingSoundPlayed;
     Renderer swordBlade;
     GameObject bladeGlow;
     static readonly Vector3 ShrinePosition = new Vector3(-252f, .5f, 190f);
     const float BridgeX = -252f, BridgeDeckY = .55f, BridgeTime = 28f;
-    static readonly string[] BridgeSymbols = { "SUN", "SERPENT", "MOON" };
+    static readonly string[] BridgeSymbols = { "சூரியன்", "பாம்பு", "நிலவு" };
     static readonly int[] BridgeOrder = { 0, 2, 1 };
     readonly Transform[] bridgeWheels = new Transform[3];
     readonly Transform[] bridgeWheelLabels = new Transform[3];
@@ -63,7 +67,8 @@ public sealed class TempleGuardianMission : MonoBehaviour
     int bridgeStep;
     float bridgeDeadline;
     bool bridgeLocked;
-    bool wheelTurning, bladeClaiming, keyTurning;
+    bool wheelTurning, bladeClaiming, keyTurning, templeBatPending;
+    AadthiBladeWeather bladeWeather;
     float keyReachWeight,keyCameraBlend;
     Camera keyCamera;AadthiFollowCamera keyFollow;bool keyFollowWasEnabled;
     Vector3 keyCameraStart;Quaternion keyCameraStartRotation;CursorLockMode keyCursorLock;
@@ -79,10 +84,32 @@ public sealed class TempleGuardianMission : MonoBehaviour
     public static void ResetAdventureProgress()
     {
         progress = new TempleGuardianProgress();
+        if(Instance)Instance.reloadProgress=progress;
         hasKeyPosition=false;
+    }
+    public static string CaptureCheckpointProgress() => JsonUtility.ToJson(progress);
+    public static bool CheckpointHasKeyPosition => hasKeyPosition;
+    public static Vector3 CheckpointKeyPosition => lastKeyPosition;
+    public static void RestoreCheckpointProgress(string json,bool hasKey,Vector3 keyPosition)
+    {
+        if(string.IsNullOrEmpty(json))return;
+        try {
+            var restored=JsonUtility.FromJson<TempleGuardianProgress>(json);
+            if(restored==null || (int)restored.Current<0 || (int)restored.Current>(int)TempleGuardianProgress.Objective.Complete)return;
+            progress=restored;if(Instance)Instance.reloadProgress=progress;
+            hasKeyPosition=hasKey;lastKeyPosition=keyPosition;
+        } catch(ArgumentException) { Debug.LogWarning("Could not restore story checkpoint."); }
     }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register() { SceneManager.sceneLoaded -= Install; SceneManager.sceneLoaded += Install; }
+    public static void EnsureInstalled()
+    {
+        if(Instance)return;
+        Instance=FindAnyObjectByType<TempleGuardianMission>();
+        if(Instance)return;
+        var scene=SceneManager.GetActiveScene();
+        if(scene.name=="JungleSanctuary_Temple")Install(scene,LoadSceneMode.Single);
+    }
     static void Install(Scene scene, LoadSceneMode mode)
     {
         if (scene.name != "JungleSanctuary_Temple" || Instance) return;
@@ -90,9 +117,18 @@ public sealed class TempleGuardianMission : MonoBehaviour
         SceneManager.MoveGameObjectToScene(go, scene);
         go.AddComponent<TempleGuardianMission>();
     }
+    void OnEnable()
+    {
+        // Unity restores component fields during a hot reload but not statics.
+        SceneManager.sceneLoaded-=Install;SceneManager.sceneLoaded+=Install;
+        if(reloadProgress!=null)progress=reloadProgress;
+        else reloadProgress=progress;
+        Instance=this;
+    }
     void Start()
     {
         Instance = this;
+        reloadProgress=progress;
         hero = FindAnyObjectByType<AadthiHeroMovement>();
         foreach (var door in FindObjectsByType<AadthiTempleDoor>(FindObjectsSortMode.None))
         {
@@ -113,8 +149,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
         AttachGuardianColliders();
         AttachGuardianDetails();
         for (int i = 0; i < 2; i++)
-            if (!statues[i].GetComponent<TempleGuardianLegMotion>())
-                statues[i].gameObject.AddComponent<TempleGuardianLegMotion>();
+        {
+            guardianMotion[i]=statues[i].GetComponent<TempleGuardianLegMotion>();
+            if (!guardianMotion[i]) guardianMotion[i]=statues[i].gameObject.AddComponent<TempleGuardianLegMotion>();
+            guardianMotion[i].AttachMace(macePivots[i]);
+            if(macePivots[i]) maceRest[i]=macePivots[i].localRotation;
+        }
         for (int i = 0; i < 2; i++)
             if (!statues[i].GetComponent<GuardianArmorAppearance>())
                 statues[i].gameObject.AddComponent<GuardianArmorAppearance>();
@@ -130,7 +170,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
         playerCombat = hero.GetComponent<AadthiKatanaCombat>();
         bridgeLocked = progress.Current >= TempleGuardianProgress.Objective.ClaimBlade;
         if (bridgeLocked && relic) { relic.SetActive(true); if (relicBlade) relicBlade.gameObject.SetActive(!progress.BladeClaimed); }
-        if (progress.BladeClaimed) SetAncientWeapon(true);
+        if (progress.BladeClaimed)
+        {
+            SetAncientWeapon(true);
+            bladeWeather=AadthiBladeWeather.Begin(hero.transform);
+            bladeWeather.KeepStorm();
+        }
         ready = true;
         if (progress.Current == TempleGuardianProgress.Objective.DefeatGuardians)
         { awakened = true; nextAction = Time.time + 2.5f; StartCoroutine(Awaken()); }
@@ -140,6 +185,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     void OnDestroy()
     {
+        if (bladeWeather) bladeWeather.RestoreImmediately();
         if ((wheelTurning || bladeClaiming || keyTurning) && hero && !hero.IsDead) hero.UiInputBlocked = false;
         if (swordBlade && originalBladeMaterial) swordBlade.sharedMaterial=originalBladeMaterial;
         if (ancientBladeMaterial) Destroy(ancientBladeMaterial);
@@ -165,6 +211,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 SetGuardianEyes(i, false);
                 if (statues[i]) statues[i].transform.rotation = guardianFacing[i] * originalRotations[i];
                 if (macePivots[i]) macePivots[i].localRotation = maceRest[i];
+                if (guardianMotion[i]) guardianMotion[i].SetAttackPose(0f);
                 if (slamWarning) slamWarning.SetActive(false);
                 attacker = -1;
             }
@@ -174,34 +221,50 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if (bladeTrail) bladeTrail.emitting = specialEquipped && hero.IsKatanaDrawn && playerCombat && playerCombat.IsAttacking;
         var pos = hero.transform.position;
         if (progress.Current == TempleGuardianProgress.Objective.InvestigateEntrance && (approach.Opening || approach.OpenFraction > .18f || Horizontal(pos, entrance.transform.position) < 15f))
-        { progress.DiscoverEntrance(); Notify("BEWARE: Only the ancient blade can defeat the stone guardians. Search outside the southern gate.", 10); }
+        { progress.DiscoverEntrance(); Notify("எச்சரிக்கை: பழங்கால வாளால் மட்டுமே கல் காவலர்களை வெல்ல முடியும். தெற்கு வாயிலுக்கு வெளியே தேடுங்கள்.", 10); }
         if (progress.Current == TempleGuardianProgress.Objective.DiscoverShrine && Horizontal(pos, ShrinePosition) < 9f)
-        { progress.DiscoverShrine(); Notify("BROKEN BRIDGE: Find the bear's ancient clue, then turn the symbol wheels with F.", 8); }
+        {
+            progress.DiscoverShrine();
+            var supplies = hero.GetComponent<AadthiMedkit>();
+            Notify(supplies && supplies.HasBridgeClue
+                ? "உடைந்த பாலம்: C அழுத்திக் குறிப்பைப் படித்து, F அழுத்திச் சக்கரங்களைத் திருப்பவும்."
+                : "உடைந்த பாலம்: எலும்புக்கூடுகளிடமிருந்து குறிப்பைப் பெற்று, F அழுத்திச் சக்கரங்களைத் திருப்பவும்.", 8);
+        }
         UpdateBridge();
         bool nearTemple = Horizontal(pos, entrance.transform.position) < 15f;
         if (!awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine && progress.Current < TempleGuardianProgress.Objective.FindTempleKey && (approach.Opening || entrance.Opening || approach.OpenFraction > .01f || nearTemple))
         {
             awakened = true; nextAction = Time.time + 2.5f; StartCoroutine(Awaken());
-            Notify(progress.BladeClaimed ? "THE GUARDIANS AWAKEN! Use the ancient blade!" : "THE GUARDIANS AWAKEN! Find the ancient blade!", 7);
+            Notify(progress.BladeClaimed ? "காவலர்கள் விழித்துவிட்டனர்! பழங்கால வாளைப் பயன்படுத்துங்கள்!" : "காவலர்கள் விழித்துவிட்டனர்! பழங்கால வாளைக் கண்டுபிடிக்கவும்!", 7);
         }
         if (progress.Current == TempleGuardianProgress.Objective.ReturnToTemple && nearTemple)
-        { progress.BeginBattle(); Notify("THE GUARDIANS AWAKEN! Use the ancient blade!", 7); }
-        if (awakened && progress.Current < TempleGuardianProgress.Objective.FindTempleKey) UpdateBattle();
+        { progress.BeginBattle(); Notify("காவலர்கள் விழித்துவிட்டனர்! பழங்கால வாளைப் பயன்படுத்துங்கள்!", 7); }
+        if (awakened && progress.Current == TempleGuardianProgress.Objective.DefeatGuardians && statues[0] && statues[1]) UpdateBattle();
         if (templeKey && !keyTurning && progress.Current==TempleGuardianProgress.Objective.FindTempleKey)
         {
             templeKey.transform.position=lastKeyPosition+Vector3.up*(.08f*Mathf.Sin(Time.time*2.2f));
             templeKey.transform.Rotate(Vector3.up,45f*Time.deltaTime,Space.World);
         }
-        if (progress.Current == TempleGuardianProgress.Objective.EnterTemple && entrance.OpenFraction>.85f && pos.z > entrance.transform.position.z + 2f && Mathf.Abs(pos.x - entrance.transform.position.x) < 4f)
+        // Start the bat reaction as the newly unlocked inner door opens.
+        // The memory vision begins later, after this short reaction releases control.
+        if(templeBatPending && entrance && entrance.OpenFraction>.12f && Horizontal(pos,entrance.transform.position)<12f && !hero.UiInputBlocked && !hero.IsDead)
         {
-            if(progress.EnterTemple())TemplePastVision.Begin(hero,entrance.transform);
+            if(AadthiTempleBatEncounter.Begin(hero))templeBatPending=false;
+        }
+        // Let the bat reaction finish first, then start the memory immediately
+        // at the open entrance instead of requiring an invisible crossing line.
+        if(progress.Current==TempleGuardianProgress.Objective.EnterTemple && entrance && entrance.OpenFraction>.85f &&
+           !templeBatPending && !FindAnyObjectByType<AadthiTempleBatEncounter>() && !hero.UiInputBlocked && Camera.main &&
+           (recoveredVisionPending || Horizontal(pos,entrance.transform.position)<12f))
+        {
+            if(progress.EnterTemple()){recoveredVisionPending=false;TemplePastVision.Begin(hero,entrance.transform);}
         }
         if (Keyboard.current != null && !hero.UiInputBlocked)
         {
             if (Keyboard.current.fKey.wasPressedThisFrame) Interact();
             if (Keyboard.current.kKey.wasPressedThisFrame) TryUnlockTemple();
             if (progress.BladeClaimed && Keyboard.current.vKey.wasPressedThisFrame)
-            { SetAncientWeapon(!specialEquipped); Notify(specialEquipped ? "ANCIENT BLADE EQUIPPED" : "ORDINARY KATANA EQUIPPED", 3); }
+            { SetAncientWeapon(!specialEquipped); Notify(specialEquipped ? "பழங்கால வாள் தேர்ந்தெடுக்கப்பட்டது" : "சாதாரண வாள் தேர்ந்தெடுக்கப்பட்டது", 3); }
         }
     }
     void Interact()
@@ -209,7 +272,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         var stage = progress.Current;
         if(stage==TempleGuardianProgress.Objective.FindTempleKey && templeKey && Horizontal(hero.transform.position,templeKey.transform.position)<2.6f && Mathf.Abs(hero.transform.position.y-templeKey.transform.position.y)<2.5f)
         {
-            if(progress.CollectTempleKey()){templeKey.SetActive(false);Notify("TEMPLE KEY COLLECTED. Go to the door and press K.",7);}
+            if(progress.CollectTempleKey()){templeKey.SetActive(false);Notify("கோயில் சாவி கிடைத்தது. கதவின் அருகில் K அழுத்தவும்.",7);}
             return;
         }
         if (stage == TempleGuardianProgress.Objective.SolveTrial)
@@ -217,29 +280,28 @@ public sealed class TempleGuardianMission : MonoBehaviour
             int best = -1; float distance = 2.1f;
             for (int i=0;i<3;i++) { float d=Horizontal(hero.transform.position,bridgeWheels[i].position); if(d<distance){distance=d;best=i;} }
             if (best < 0) return;
-            if (!InFrontOfWheel(bridgeWheels[best])) { Notify("Stand in front of the wheel and face it to turn it.", 3); return; }
             var inventory = hero.GetComponent<AadthiMedkit>();
-            if (!inventory || !inventory.HasBridgeClue) { Notify("Find and claim the ancient clue with the skeletons' medkits first.", 5); return; }
+            if (!inventory || !inventory.HasBridgeClue) { Notify("முதலில் எலும்புக்கூடுகளின் மருத்துவப் பெட்டியிலுள்ள பழங்காலக் குறிப்பை எடுக்கவும்.", 5); return; }
             if (wheelTurning) return;
-            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("Sheathe your blade before turning the wheel.", 3); return; }
+            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("சக்கரத்தைத் திருப்பும் முன் வாளை உறையில் இடவும்.", 3); return; }
             var controller=hero.GetComponent<CharacterController>();
-            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("Stand on firm ground to turn the wheel.", 3); return; }
-            if (bridgeStep >= BridgeOrder.Length) { Notify("The bridge is rising. Cross before time runs out!", 3); return; }
+            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("சக்கரத்தைத் திருப்ப உறுதியான தரையில் நில்லுங்கள்.", 3); return; }
+            if (bridgeStep >= BridgeOrder.Length) { Notify("பாலம் உயர்கிறது. நேரம் முடிவதற்குள் கடக்கவும்!", 3); return; }
             StartCoroutine(TurnBridgeWheel(best));
         }
         else if (stage == TempleGuardianProgress.Objective.ClaimBlade && Horizontal(hero.transform.position, relic.transform.position) < 2.5f)
         {
             if (bladeClaiming) return;
-            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("Sheathe your blade before claiming the ancient sword.", 3); return; }
+            if (hero.IsKatanaDrawn || hero.IsKatanaBusy) { Notify("பழங்கால வாளை எடுக்கும் முன் உங்கள் வாளை உறையில் இடவும்.", 3); return; }
             var controller=hero.GetComponent<CharacterController>();
-            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("Stand on firm ground to claim the sword.", 3); return; }
+            if (!controller || !controller.enabled || !(controller.isGrounded || hero.HasGroundSupport)) { Notify("வாளை எடுக்க உறுதியான தரையில் நில்லுங்கள்.", 3); return; }
             StartCoroutine(ClaimAncientBlade());
         }
         else if (EntranceLocked && entrance.CanInteract())
         {
-            if(stage==TempleGuardianProgress.Objective.FindTempleKey)Notify("Find the key left by the fallen guardian.",4);
-            else if(stage==TempleGuardianProgress.Objective.UnlockTempleDoor)Notify("Press K to unlock the temple door.",4);
-            else Notify("The guardians protect the temple. Find the ancient blade.",4);
+            if(stage==TempleGuardianProgress.Objective.FindTempleKey)Notify("வீழ்ந்த காவலன் விட்டுச் சென்ற சாவியைக் கண்டுபிடிக்கவும்.",4);
+            else if(stage==TempleGuardianProgress.Objective.UnlockTempleDoor)Notify("கோயில் கதவைத் திறக்க K அழுத்தவும்.",4);
+            else Notify("காவலர்கள் கோயிலைப் பாதுகாக்கிறார்கள். பழங்கால வாளைத் தேடுங்கள்.",4);
         }
     }
     bool InFrontOfWheel(Transform wheel)
@@ -273,15 +335,23 @@ public sealed class TempleGuardianMission : MonoBehaviour
             var t = statues[attacker].transform;
             float elapsed = Time.time - attackWindup;
             // Wind up visibly, slam toward the marked position, then recover.
-            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.40f,elapsed));
-            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.40f,.65f,elapsed));
-            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.76f,1.25f,elapsed));
-            float bodyAngle=Mathf.Lerp(-9f*wind,17f,slam)*(1f-recover);
+            float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.62f,elapsed));
+            float slam=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.62f,.94f,elapsed));
+            float recover=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.08f,1.75f,elapsed));
+            float bodyAngle=Mathf.Lerp(-6f*wind,13f,slam)*(1f-recover);
+            float shoulder=Mathf.Lerp(-48f*wind,54f,slam)*(1f-recover);
+            float elbow=Mathf.Lerp(-22f*wind,18f,slam)*(1f-recover);
+            if(guardianMotion[attacker]) guardianMotion[attacker].SetAttackPose(shoulder,elbow);
             // A deliberate wind-up and heavy follow-through, with the feet staying planted.
             t.rotation = guardianFacing[attacker] * originalRotations[attacker] * Quaternion.Euler(bodyAngle,0,0);
             if (macePivots[attacker])
-                macePivots[attacker].localRotation=maceRest[attacker]*Quaternion.Euler(Mathf.Lerp(-52f*wind,88f,slam)*(1f-recover),0,0);
-            if (elapsed >= .65f && nextAttack[attacker] == 0f)
+                macePivots[attacker].localRotation=maceRest[attacker]*Quaternion.Euler(Mathf.Lerp(-8f*wind,12f,slam)*(1f-recover),0,0);
+            if(elapsed>=.62f && !swingSoundPlayed)
+            {
+                swingSoundPlayed=true;
+                GuardianStoneAudio.Play(macePivots[attacker] ? macePivots[attacker] : t, GuardianStoneAudio.Cue.Windup);
+            }
+            if (elapsed >= .94f && nextAttack[attacker] == 0f)
             {
                 nextAttack[attacker] = Time.time + 2.5f;
                 GuardianStoneAudio.Play(t, GuardianStoneAudio.Cue.Impact);
@@ -294,10 +364,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
                     GuardianDistance(attacker, heroPos) < 3.8f)
                     heroHealth.Damage(25f);
             }
-            if (elapsed > 1.3f)
+            if (elapsed > 1.8f)
             {
                 t.rotation=guardianFacing[attacker]*originalRotations[attacker];
                 if(macePivots[attacker]) macePivots[attacker].localRotation=maceRest[attacker];
+                if(guardianMotion[attacker]) guardianMotion[attacker].SetAttackPose(0f);
                 attacker=-1; nextAction=Time.time+.7f;
             }
             return;
@@ -306,7 +377,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         for (int i=0;i<2;i++) if (health[i] > 0f) MoveGuardian(i);
         int candidate = -1; float distance = 3.5f;
         for (int i=0;i<2;i++) if (health[i] > 0 && Time.time >= nextAttack[i]) { float d = GuardianDistance(i,hero.transform.position); if (d < distance) { distance=d; candidate=i; } }
-        if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); GuardianStoneAudio.Play(statues[candidate].transform, GuardianStoneAudio.Cue.Windup); ShowSlamWarning(); Notify("GUARDIAN SLAM — MOVE AWAY!", 1f); }
+        if (candidate >= 0) { attacker=candidate; attackWindup=Time.time; swingSoundPlayed=false; nextAttack[candidate]=0f; slamTarget=hero.transform.position; SetGuardianEyes(candidate, true); AadthiEncounterAudio.Play(statues[candidate].bounds.center, AadthiEncounterAudio.Cue.StoneTurn, .45f); ShowSlamWarning(); Notify("காவலன் தாக்குகிறான் — விலகுங்கள்!", 1f); }
     }
     void AttachGuardianDetails()
     {
@@ -448,6 +519,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     float GuardianDistance(int i, Vector3 pos)
     {
+        if (i < 0 || i >= statues.Length || !statues[i]) return float.PositiveInfinity;
         var b = statues[i].bounds;
         Vector3 closest = new Vector3(Mathf.Clamp(pos.x,b.min.x,b.max.x),pos.y,Mathf.Clamp(pos.z,b.min.z,b.max.z));
         return Horizontal(pos,closest);
@@ -458,14 +530,15 @@ public sealed class TempleGuardianMission : MonoBehaviour
         int target=-1;float nearest=reach;
         for(int i=0;i<2;i++)
         {
-            if(health[i]<=0)continue;var b=statues[i].bounds;
+            if(health[i]<=0 || !statues[i])continue;var b=statues[i].bounds;
             Vector3 p=new Vector3(Mathf.Clamp(position.x,b.min.x,b.max.x),position.y,Mathf.Clamp(position.z,b.min.z,b.max.z));
             Vector3 delta=p-position;delta.y=0;float d=delta.magnitude;
             if(d<nearest && (d<.2f || Vector3.Angle(direction,delta)<75f)){target=i;nearest=d;}
         }
         if(target<0)return false;
+        AadthiEncounterAudio.Play(statues[target].bounds.ClosestPoint(position+Vector3.up),AadthiEncounterAudio.Cue.MetalStone,.9f);
         if(!progress.BladeClaimed || !specialEquipped || progress.Current!=TempleGuardianProgress.Objective.DefeatGuardians)
-        { Notify("Stone resists ordinary weapons. Find the ancient blade.",3);return true; }
+        { Notify("சாதாரண ஆயுதங்களால் கல்லை வெல்ல முடியாது. பழங்கால வாளைத் தேடுங்கள்.",3);return true; }
         health[target]=Mathf.Max(0,health[target]-damage);
         if(health[target]<=0)
         {
@@ -474,12 +547,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
             if(attacker==target){attacker=-1;if(slamWarning)slamWarning.SetActive(false); nextAction=Time.time+1f;}
             StartCoroutine(GuardianStoneDefeat.Collapse(statues[target].transform, target));
             Vector3 keyFromStatue=statues[target].bounds.center;keyFromStatue.y=hero.transform.position.y+.7f;
-            progress.DefeatGuardian(target);Notify("A guardian has fallen!",3);
+            progress.DefeatGuardian(target);Notify("ஒரு காவலன் வீழ்ந்தான்!",3);
             if(progress.Current==TempleGuardianProgress.Objective.FindTempleKey)
             {
                 lastKeyPosition=keyFromStatue;hasKeyPosition=true;
                 StartCoroutine(RevealTempleKey());
-                Notify("BOTH GUARDIANS HAVE FALLEN. Find the temple key.",8);
+                Notify("இரு காவலர்களும் வீழ்ந்தனர். கோயில் சாவியைக் கண்டுபிடிக்கவும்.",8);
             }
         }
         return true;
@@ -545,10 +618,10 @@ public sealed class TempleGuardianMission : MonoBehaviour
     bool TryUnlockTemple()
     {
         if(progress.Current!=TempleGuardianProgress.Objective.UnlockTempleDoor || keyTurning)return false;
-        if(!entrance || !entrance.CanInteract()){Notify("Take the temple key to the entrance door.",3);return false;}
+        if(!entrance || !entrance.CanInteract()){Notify("கோயில் சாவியை நுழைவுக் கதவுக்குக் கொண்டு செல்லவும்.",3);return false;}
         var motor=hero?hero.GetComponent<CharacterController>():null;
-        if(!motor || !motor.enabled || !(motor.isGrounded || hero.HasGroundSupport)){Notify("Stand on firm ground to use the key.",3);return false;}
-        if(hero.IsKatanaBusy){Notify("Finish the current action first.",2);return false;}
+        if(!motor || !motor.enabled || !(motor.isGrounded || hero.HasGroundSupport)){Notify("சாவியைப் பயன்படுத்த உறுதியான தரையில் நில்லுங்கள்.",3);return false;}
+        if(hero.IsKatanaBusy){Notify("தற்போதைய செயலை முதலில் முடிக்கவும்.",2);return false;}
         StartCoroutine(UseTempleKey());return true;
     }
     System.Collections.IEnumerator UseTempleKey()
@@ -604,7 +677,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 yield return null;
             }
             if(hero && !hero.IsDead && progress.UnlockTempleDoor())
-            {OpenEntrance();Notify("THE TEMPLE DOOR IS OPENING",5);finished=true;}
+            {templeBatPending=true;OpenEntrance();Notify("கோயில் கதவு திறக்கிறது",5);finished=true;}
         }
         finally
         {
@@ -666,7 +739,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 bar.transform.localRotation=Quaternion.Euler(0f,spoke*45f,0f);
                 bar.GetComponent<Collider>().enabled=false;
             }
-            var text=new GameObject("Wheel symbol");text.transform.SetParent(wheelsRoot.transform,false);text.transform.localPosition=p+new Vector3(0,1.48f,.27f);var tm=text.AddComponent<TextMesh>();tm.text=BridgeSymbols[i];tm.anchor=TextAnchor.MiddleCenter;tm.alignment=TextAlignment.Center;tm.characterSize=.025f;tm.fontSize=48;tm.color=new Color(1f,.86f,.45f);bridgeWheelLabels[i]=text.transform;
+            var text=new GameObject("Wheel symbol");text.transform.SetParent(wheelsRoot.transform,false);text.transform.localPosition=p+new Vector3(0,1.48f,.27f);AadthiTamilGUI.WorldLabel(text.transform,BridgeSymbols[i],Vector3.zero,Quaternion.identity,new Vector2(.9f,.25f),new Color(1f,.86f,.45f));bridgeWheelLabels[i]=text.transform;
         }
         for(int i=0;i<bridgeDecks.Length;i++)
         {
@@ -785,6 +858,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     System.Collections.IEnumerator TurnBridgeWheel(int index)
     {
         wheelTurning=true;activeWheel=bridgeWheels[index];wheelReachWeight=0f;
+        AadthiEncounterAudio.Play(activeWheel.position,AadthiEncounterAudio.Cue.StoneTurn,.85f);
         hero.UiInputBlocked=true;
         var motor=hero.GetComponent<CharacterController>();
         var cameraFollow=hero.view ? hero.view.GetComponent<AadthiFollowCamera>() : null;
@@ -811,11 +885,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 activeWheel.localRotation=start*Quaternion.AngleAxis(270f*spin,Vector3.up);
                 yield return null;
             }
-            if(bridgeStep>0 && Time.time>=bridgeDeadline) { ResetBridge(); Notify("Time ran out. Turn the wheels again to raise the bridge.",4); yield break; }
-            if(index!=BridgeOrder[bridgeStep]) { ResetBridge(); Notify("The wheels reset. Read the ancient clue with C and try again.",4); yield break; }
+            if(bridgeStep>0 && Time.time>=bridgeDeadline) { ResetBridge(); Notify("நேரம் முடிந்தது. பாலத்தை உயர்த்தச் சக்கரங்களை மீண்டும் திருப்பவும்.",4); yield break; }
+            if(index!=BridgeOrder[bridgeStep]) { ResetBridge(); Notify("சக்கரங்கள் மீண்டும் பழைய நிலைக்குத் திரும்பின. C அழுத்திக் குறிப்பைப் படித்து மீண்டும் முயற்சிக்கவும்.",4); yield break; }
             if(bridgeStep==0) bridgeDeadline=Time.time+BridgeTime;
             bridgeStep++;
-            Notify(bridgeStep<3 ? "The "+BridgeSymbols[index]+" stone answers. Follow the clue." : "The bridge is rising! Cross before time runs out.",4);
+            AadthiEncounterAudio.Play(activeWheel.position,AadthiEncounterAudio.Cue.StoneBridge,.8f);
+            Notify(bridgeStep<3 ? BridgeSymbols[index]+" கல் பதிலளிக்கிறது. குறிப்பைப் பின்பற்றவும்." : "பாலம் உயர்கிறது! நேரம் முடிவதற்குள் கடக்கவும்.",4);
         }
         finally
         {
@@ -826,6 +901,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     System.Collections.IEnumerator ClaimAncientBlade()
     {
         bladeClaiming=true;bladeReachWeight=0f;bladeEffort=0f;hero.UiInputBlocked=true;
+        bladeWeather=AadthiBladeWeather.Begin(hero.transform);
         var motor=hero.GetComponent<CharacterController>();
         var cameraFollow=hero.view ? hero.view.GetComponent<AadthiFollowCamera>() : null;
         if(!cameraFollow && Camera.main)cameraFollow=Camera.main.GetComponent<AadthiFollowCamera>();
@@ -863,11 +939,12 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 SetAncientWeapon(true);
                 bool equipped=hero.EquipClaimedKatana();
                 relicBlade.gameObject.SetActive(false);completed=true;
-                Notify(equipped ? "ANCIENT BLADE CLAIMED. Return to the temple; V switches blades." : "ANCIENT BLADE CLAIMED. Press E to draw it; V switches blades.",9);
+                Notify(equipped ? "பழங்கால வாள் கிடைத்தது. கோயிலுக்குத் திரும்புங்கள்; V அழுத்தி வாளை மாற்றலாம்." : "பழங்கால வாள் கிடைத்தது. E அழுத்தி அதை எடுக்கவும்; V அழுத்தி வாளை மாற்றலாம்.",9);
             }
         }
         finally
         {
+            if(bladeWeather) { if(completed) bladeWeather.KeepStorm(); else bladeWeather.Finish(); }
             bladeReachWeight=0f;bladeEffort=0f;bladeClaiming=false;
             if(!completed && relicBlade){relicBlade.localPosition=originalPosition;relicBlade.localRotation=originalRotation;}
             if(hero && !hero.IsDead)hero.UiInputBlocked=false;
@@ -961,7 +1038,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     void UpdateBridge()
     {
         if (!bridgeLocked && bridgeStep > 0 && Time.time >= bridgeDeadline)
-        { ResetBridge(); Notify("Time ran out. Turn the wheels again to raise the bridge.",4); }
+        { ResetBridge(); Notify("நேரம் முடிந்தது. பாலத்தை உயர்த்தச் சக்கரங்களை மீண்டும் திருப்பவும்.",4); }
         Vector3 pos=hero.transform.position;
         int touched=-1;float nearest=1.8f;
         var controller=hero.GetComponent<CharacterController>();
@@ -997,7 +1074,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if(!bridgeLocked && bridgeStep==3 && Mathf.Abs(pos.x-BridgeX)<2.1f && pos.z<=168.5f && pos.z>=164f && pos.y>.55f)
         {
             bridgeLocked=true;
-            if(progress.CompleteTrial()){relic.SetActive(true);Notify("Claim the ancient blade with F to restore the bridge!",8);}
+            if(progress.CompleteTrial()){relic.SetActive(true);Notify("பாலத்தை மீட்டெடுக்க F அழுத்திப் பழங்கால வாளை எடுக்கவும்!",8);}
         }
     }
     GameObject MakeStone(string name, Vector3 position, Vector3 scale)
@@ -1026,39 +1103,39 @@ public sealed class TempleGuardianMission : MonoBehaviour
     void OnGUI()
     {
         if(!ready || AadthiGameSettings.MenuVisible)return;
-        if(Time.time<noticeUntil) GUI.Box(new Rect(Screen.width*.5f-280,35,560,55),notice);
+        if(Time.time<noticeUntil) AadthiTamilGUI.Box(new Rect(Screen.width*.5f-320,35,640,60),notice,17);
         string objective;
         switch(progress.Current)
         {
-            case TempleGuardianProgress.Objective.InvestigateEntrance: objective="INVESTIGATE THE TEMPLE";break;
-            case TempleGuardianProgress.Objective.DiscoverShrine: objective="FIND SHRINE OUTSIDE SOUTH GATE";break;
-            case TempleGuardianProgress.Objective.SolveTrial: objective="RAISE AND CROSS THE BROKEN BRIDGE";break;
-            case TempleGuardianProgress.Objective.ClaimBlade: objective="CLAIM THE ANCIENT BLADE";break;
-            case TempleGuardianProgress.Objective.ReturnToTemple: objective="RETURN TO THE TEMPLE";break;
-            case TempleGuardianProgress.Objective.DefeatGuardians: objective="DEFEAT BOTH GUARDIANS";break;
-            case TempleGuardianProgress.Objective.FindTempleKey: objective="FIND THE TEMPLE KEY";break;
-            case TempleGuardianProgress.Objective.UnlockTempleDoor: objective="USE THE KEY AT THE DOOR";break;
-            case TempleGuardianProgress.Objective.EnterTemple: objective="ENTER THE TEMPLE";break;
-            default: objective="TEMPLE REACHED";break;
+            case TempleGuardianProgress.Objective.InvestigateEntrance: objective="கோயிலை ஆராயுங்கள்";break;
+            case TempleGuardianProgress.Objective.DiscoverShrine: objective="தெற்கு வாயிலுக்கு வெளியே சன்னதியைத் தேடுங்கள்";break;
+            case TempleGuardianProgress.Objective.SolveTrial: objective="உடைந்த பாலத்தை உயர்த்திக் கடக்கவும்";break;
+            case TempleGuardianProgress.Objective.ClaimBlade: objective="பழங்கால வாளை எடுக்கவும்";break;
+            case TempleGuardianProgress.Objective.ReturnToTemple: objective="கோயிலுக்குத் திரும்புங்கள்";break;
+            case TempleGuardianProgress.Objective.DefeatGuardians: objective="இரு காவலர்களையும் வெல்லுங்கள்";break;
+            case TempleGuardianProgress.Objective.FindTempleKey: objective="கோயில் சாவியைக் கண்டுபிடிக்கவும்";break;
+            case TempleGuardianProgress.Objective.UnlockTempleDoor: objective="கதவில் சாவியைப் பயன்படுத்தவும்";break;
+            case TempleGuardianProgress.Objective.EnterTemple: objective="கோயிலுக்குள் செல்லுங்கள்";break;
+            default: objective="கோயிலை அடைந்துவிட்டீர்கள்";break;
         }
-        if(progress.BladeClaimed) GUI.Box(new Rect(Screen.width-235,140,210,30), specialEquipped ? "V: ANCIENT BLADE" : "V: NORMAL KATANA");
-        GUI.Box(new Rect(Screen.width-380,90,355,45),objective);
+        if(progress.BladeClaimed) AadthiTamilGUI.Box(new Rect(Screen.width-265,140,240,34), specialEquipped ? "V: பழங்கால வாள்" : "V: சாதாரண வாள்",15);
+        AadthiTamilGUI.Box(new Rect(Screen.width-380,90,355,45),objective,16);
         if(progress.Current==TempleGuardianProgress.Objective.SolveTrial && Horizontal(hero.transform.position,ShrinePosition)<32f)
         {
             var inventory=hero.GetComponent<AadthiMedkit>();
-            string hint=!inventory || !inventory.HasBridgeClue ? "CLAIM THE ANCIENT CLUE FROM THE SKELETONS' MEDKITS FIRST" :
-                bridgeStep==0 ? "FACE WHEEL FROM FRONT   •   F: TURN   •   C: READ CLUE" :
-                "TIME " + Mathf.CeilToInt(Mathf.Max(0f,bridgeDeadline-Time.time)) + "s" + (bridgeStep==3 ? "   •   CROSS THE BRIDGE" : "   •   FACE WHEEL   •   F: TURN   •   C: READ CLUE");
-            GUI.Box(new Rect(Screen.width*.5f-250,Screen.height-100,500,35),hint);
+            string hint=!inventory || !inventory.HasBridgeClue ? "முதலில் மருத்துவப் பெட்டிகளிலிருந்து பழங்காலக் குறிப்பை எடுக்கவும்" :
+                bridgeStep==0 ? "சக்கரத்தின் அருகில் செல்லவும்  •  F: திருப்பு  •  C: குறிப்பைப் படி" :
+                "நேரம் " + Mathf.CeilToInt(Mathf.Max(0f,bridgeDeadline-Time.time)) + " வினாடிகள்" + (bridgeStep==3 ? "   •   பாலத்தைக் கடக்கவும்" : "   •   சக்கரத்தின் அருகில் செல்லவும்  •  F: திருப்பு  •  C: குறிப்பைப் படி");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-300,Screen.height-105,600,45),hint,16);
         }
         if(!bladeClaiming && progress.Current==TempleGuardianProgress.Objective.ClaimBlade && relic && Horizontal(hero.transform.position,relic.transform.position)<3f)
-            GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"F: Claim ancient blade");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,Screen.height-100,380,42),"F: பழங்கால வாளை எடுக்கவும்");
         if(progress.Current==TempleGuardianProgress.Objective.FindTempleKey && templeKey && Horizontal(hero.transform.position,templeKey.transform.position)<2.6f)
-            GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"F: PICK UP TEMPLE KEY");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,Screen.height-100,380,42),"F: கோயில் சாவியை எடுக்கவும்");
         if(progress.Current==TempleGuardianProgress.Objective.UnlockTempleDoor && !keyTurning && entrance && entrance.CanInteract())
-            GUI.Box(new Rect(Screen.width*.5f-150,Screen.height-100,300,35),"K: UNLOCK TEMPLE DOOR");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,Screen.height-100,380,42),"K: கோயில் கதவைத் திறக்கவும்");
         if(progress.Current==TempleGuardianProgress.Objective.DefeatGuardians)
-            GUI.Box(new Rect(Screen.width*.5f-190,100,380,38),"GUARDIANS     "+health[0]+" / "+GuardianMaxHealth+"     |     "+health[1]+" / "+GuardianMaxHealth);
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,100,380,42),"காவலர்கள்     "+health[0]+" / "+GuardianMaxHealth+"     |     "+health[1]+" / "+GuardianMaxHealth);
     }
 }
 // A short, reversible memory of the hall before its stonework fell into ruin.
@@ -1163,9 +1240,15 @@ public sealed class TemplePastVision : MonoBehaviour
         RenderSettings.ambientMode=ambientMode;RenderSettings.ambientLight=ambient;RenderSettings.ambientSkyColor=sky;RenderSettings.ambientEquatorColor=equator;RenderSettings.ambientGroundColor=ground;RenderSettings.ambientIntensity=ambientIntensity;
         if(heroRenderers!=null)for(int i=0;i<heroRenderers.Length;i++)if(heroRenderers[i])heroRenderers[i].enabled=rendererWasEnabled[i];
         if(view){view.transform.position=cameraPosition+(hero?hero.transform.position-playerStart:Vector3.zero);view.transform.rotation=cameraRotation;}
-        if(follow)follow.enabled=followWasEnabled;
         if(hero && !hero.IsDead && !movementRestored)hero.UiInputBlocked=heroWasBlocked;
-        if(Application.isFocused && originalCursorLock==CursorLockMode.Locked && !heroWasBlocked){Cursor.lockState=originalCursorLock;Cursor.visible=originalCursorVisible;}
+        if(follow)
+        {
+            follow.enabled=followWasEnabled;
+            // Restore the camera's internal cursor ownership as well as the lock.
+            if(followWasEnabled && hero && !hero.IsDead && !hero.UiInputBlocked && !follow.UiInputBlocked && Application.isFocused && originalCursorLock==CursorLockMode.Locked)
+                follow.CaptureCursor();
+        }
+        else if(Application.isFocused && originalCursorLock==CursorLockMode.Locked && !heroWasBlocked){Cursor.lockState=originalCursorLock;Cursor.visible=originalCursorVisible;}
         if(rustle)Destroy(rustle);if(fabric)Destroy(fabric);if(gold)Destroy(gold);
     }
 }

@@ -23,6 +23,8 @@ public class RoyalUI : MonoBehaviour {
  public string playerId;
  public string currentScreen = "Home";
  public bool journey;
+ string guideReturnScreen="Home";
+ AudioClip paperFoldSound;
  bool updating;
  string errorKey = "";
  readonly Dictionary<string,string[]> words = new Dictionary<string,string[]> {
@@ -58,7 +60,20 @@ public class RoyalUI : MonoBehaviour {
  {"hands",new[]{"Empty hands","வெறுங்கைகள்","හිස් අත්"}},
  {"reload",new[]{"Reload","மீண்டும் நிரப்பு","නැවත පුරවන්න"}},
  {"slide",new[]{"Slide","சறுக்கு","ලිස්සා යන්න"}},
- {"controlNote",new[]{"No gameplay controller exists in this UI project. All controls are planned.","இந்த UI திட்டத்தில் இயக்கக் கட்டுப்பாடு இல்லை. அனைத்தும் திட்டமிடப்பட்டவை.","මෙම UI ව්‍යාපෘතියේ ක්‍රීඩා පාලකයක් නැත. සියලු පාලන සැලසුම් කර ඇත."}},
+ {"controlNote",new[]{"Some actions are available only near an object or after finding an item.","சில செயல்கள் பொருளின் அருகில் அல்லது பொருளைக் கண்ட பின் மட்டுமே கிடைக்கும்.","සමහර ක්‍රියා ලබා ගත හැක්කේ වස්තුවක් අසලදී හෝ භාණ්ඩයක් සොයාගත් පසුව පමණි."}},
+ {"guideMove",new[]{"Move","நகர்வு","ගමන් කරන්න"}},
+ {"guideLook",new[]{"Look around","சுற்றிப் பார்","වටපිට බලන්න"}},
+ {"guideRun",new[]{"Run / toggle run","ஓடு / ஓட்டத்தை மாற்று","දුවන්න"}},
+ {"guideSlide",new[]{"Slide while running","ஓடும்போது சறுக்கு","දුවන විට ලිස්සන්න"}},
+ {"guideSword",new[]{"Draw / sheath katana","கத்தியை எடு / உறையிடு","කඩුව අදින්න / කොපුවට දමන්න"}},
+  {"guideBlade",new[]{"Switch ancient blade (after finding it)","பழங்காலக் கத்திக்கு மாறு (கண்ட பின்)","පැරණි කඩුවට මාරු වන්න (සොයාගත් පසු)"}},
+ {"guideAttack",new[]{"Attack with drawn katana","கத்தியால் தாக்கு","කඩුවෙන් පහර දෙන්න"}},
+ {"guideMap",new[]{"Field map","வரைபடம்","සිතියම"}},
+ {"guideBag",new[]{"Backpack","முதுகுப்பை","ගමන් මල්ල"}},
+ {"guideHeal",new[]{"Use medkit","மருந்துப் பெட்டியைப் பயன்படுத்து","ප්‍රථමාධාර භාවිත කරන්න"}},
+ {"guideNotes",new[]{"Field notes (in clue room)","குறிப்புகள் (தடய அறையில்)","සටහන් (ඉඟි කාමරයේදී)"}},
+ {"guideTorch",new[]{"Take torch (near torch)","தீப்பந்தத்தை எடு (அருகில்)","පන්දම ගන්න (අසලදී)"}},
+ {"guideSettings",new[]{"Settings / close menu","அமைப்புகள் / மெனுவை மூடு","සැකසුම් / මෙනුව වසන්න"}},
  {"start",new[]{"START GAME","விளையாட்டைத் தொடங்கு","ක්‍රීඩාව අරඹන්න"}},
  {"language",new[]{"Language","மொழி","භාෂාව"}},
  {"master",new[]{"Master Volume","முதன்மை ஒலி","ප්‍රධාන ශබ්දය"}},
@@ -86,14 +101,15 @@ public class RoyalUI : MonoBehaviour {
  void Bind(string name,UnityEngine.Events.UnityAction action) { var b=Find<UnityEngine.UI.Button>(name); if(b) b.onClick.AddListener(action); }
  void Awake() {
   if(!GetComponent<RoyalMenuFire>())gameObject.AddComponent<RoyalMenuFire>();
+  ConfigurePaperButtonSound();
   playerId=PlayerPrefs.GetString("AM.Royal.PlayerId","");
   if(string.IsNullOrEmpty(playerId)) { playerId="AM-"+Guid.NewGuid().ToString("N").Substring(0,12).ToUpperInvariant(); PlayerPrefs.SetString("AM.Royal.PlayerId",playerId); }
   language=Mathf.Clamp(PlayerPrefs.GetInt("AM.Royal.Language",0),0,2);
   nickname.SetTextWithoutNotify(PlayerPrefs.GetString("AM.Royal.Nickname",""));
   age.SetTextWithoutNotify(PlayerPrefs.GetInt("AM.Royal.Age",0)==0?"":PlayerPrefs.GetInt("AM.Royal.Age").ToString());
   selectedCharacter=PlayerPrefs.GetString("AM.Royal.Character","");
-  Bind("PlayButton",()=>{var flow=GetComponent<RoyalAccountFlow>();if(flow)flow.Play();else StartJourney();});
-  Bind("HomeGuideButton",()=>{journey=false;Show("Guide");});
+  Bind("PlayButton",()=>{var menu=GetComponent<RoyalPlayMenu>();if(menu)menu.NewAdventure();else StartJourney();});
+  Bind("HomeGuideButton",()=>OpenGuide("Home"));
   Bind("SettingsButton",()=>Show("Settings"));
   Bind("ExitButton",()=>Show("Exit"));
   Bind("CancelExit",()=>Show("Home"));
@@ -102,15 +118,72 @@ public class RoyalUI : MonoBehaviour {
   Bind("MaleSelect",()=>SelectCharacter("Male")); Bind("FemaleSelect",()=>SelectCharacter("Female"));
   Bind("CharacterBack",()=>Show("Profile"));
   Bind("CharacterConfirm",()=>{ if(string.IsNullOrEmpty(selectedCharacter)) {selectionMessage.text=T("selectFirst");return;} journey=true;Show("Guide");});
-  Bind("GuideBack",()=>Show(journey?"Characters":"Home"));
-  Bind("GuideContinue",()=>{if(journey)StartJourney();else Show("Home");});
+  Bind("GuideBack",()=>{journey=false;Show(guideReturnScreen);});
+  Bind("GuideContinue",()=>{journey=false;Show(guideReturnScreen);});
   Bind("SettingsBack",()=>Show("Home")); Bind("ReturnHome",ReturnHome);
   foreach(var d in new[]{profileLanguage,settingsLanguage,hudLanguage}) if(d)d.onValueChanged.AddListener(SetLanguage);
   master.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Master",.8f));
   music.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));
   effects.SetValueWithoutNotify(PlayerPrefs.GetFloat("AM.Royal.Effects",.8f));
   master.onValueChanged.AddListener(v=>SaveAudio()); music.onValueChanged.AddListener(v=>SaveAudio()); effects.onValueChanged.AddListener(v=>SaveAudio());
-  SaveAudio(); PlayerPrefs.Save(); RefreshText(); UpdateSelection(); var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.Initialize();else Show("Home");var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu){playMenu.Initialize();if(!setup||setup.IsOnboarded)Show("PlayOptions");}
+  SaveAudio(); PlayerPrefs.Save(); ConfigureGuide(); RefreshText(); UpdateSelection();
+  var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.Initialize();
+  ConfigureOpeningMenu();
+  bool hasCheckpoint=RoyalAdventureSaveStore.TryLoad(playerId,out var saved)&&RoyalAdventureCheckpoint.HasCompletedFirstPuzzle(saved.checkpointJson);
+  Show(playMenu&&hasCheckpoint?"PlayOptions":"Home");
+ }
+ public void OpenGuide(string returnScreen){guideReturnScreen=returnScreen;journey=false;Show("Guide");}
+ void ConfigurePaperButtonSound() {
+  if(!effectsSource){effectsSource=gameObject.AddComponent<AudioSource>();effectsSource.playOnAwake=false;}
+  effectsSource.spatialBlend=0f;
+  const int rate=22050;const float duration=.42f;
+  var samples=new float[(int)(rate*duration)];var random=new System.Random(4157);
+  float smooth=0f,previous=0f;
+  for(int i=0;i<samples.Length;i++){
+   float t=(float)i/rate;
+   float noise=(float)random.NextDouble()*2f-1f;
+   smooth+=.22f*(noise-smooth);
+   float grain=smooth-previous*.72f;previous=smooth;
+   float fold=Mathf.Exp(-Mathf.Pow((t-.12f)/.075f,2f));
+   float crease=Mathf.Exp(-Mathf.Pow((t-.255f)/.055f,2f));
+   float edge=Mathf.Clamp01(t/.012f)*Mathf.Clamp01((duration-t)/.055f);
+   float flutter=.72f+.28f*Mathf.Sin(t*110f)*Mathf.Sin(t*37f);
+   samples[i]=Mathf.Clamp(grain*(fold*.6f+crease*.38f)*flutter*edge,-1f,1f);
+  }
+  paperFoldSound=AudioClip.Create("Menu paper fold",samples.Length,1,rate,false);
+  paperFoldSound.SetData(samples,0);
+  foreach(var button in GetComponentsInChildren<UnityEngine.UI.Button>(true))
+   button.onClick.AddListener(PlayPaperButtonSound);
+ }
+ public void PlayPaperButtonSound(){if(effectsSource&&paperFoldSound)effectsSource.PlayOneShot(paperFoldSound,.85f);}
+ void ConfigureOpeningMenu() {
+  var play=Find<UnityEngine.UI.Button>("PlayButton");var how=Find<UnityEngine.UI.Button>("HomeGuideButton");
+  if(play){play.gameObject.SetActive(true);var r=(RectTransform)play.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-25f);}
+  if(how){how.gameObject.SetActive(true);var r=(RectTransform)how.transform;r.anchoredPosition=new Vector2(r.anchoredPosition.x,-159f);}
+  foreach(var name in new[]{"SettingsButton","ExitButton"}){var button=Find<UnityEngine.UI.Button>(name);if(button)button.gameObject.SetActive(false);}
+ }
+ void ConfigureGuide() {
+  if(!guide)return;
+  var content=guide.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="Content" && t.parent && t.parent.name=="Viewport");
+  if(!content || content.childCount==0)return;
+  var entries=AadthiControlsCatalog.Entries;
+  while(content.childCount<entries.Length) { var row=Instantiate(content.GetChild(content.childCount-1).gameObject,content); row.name="Control_extra"+content.childCount; }
+  for(int i=0;i<content.childCount;i++) {
+   var row=content.GetChild(i);row.gameObject.SetActive(i<entries.Length);if(i>=entries.Length)continue;
+   var texts=row.GetComponentsInChildren<TMP_Text>(true);
+   var key=texts.FirstOrDefault(t=>t.name=="ControlKey");if(key){key.text=entries[i].key;key.rectTransform.sizeDelta=new Vector2(300,55);key.rectTransform.anchoredPosition=new Vector2(-260,0);key.enableAutoSizing=true;key.fontSizeMin=14;key.fontSizeMax=21;}
+   var action=texts.FirstOrDefault(t=>t.name=="ControlAction" || (t.name.StartsWith("L_") && t.name!="L_planned" && t.name!="L_available"));if(action){action.name="ControlAction";action.text=entries[i].Description(language);action.rectTransform.sizeDelta=new Vector2(470,55);action.rectTransform.anchoredPosition=new Vector2(155,0);action.enableAutoSizing=true;action.fontSizeMin=15;action.fontSizeMax=23;}
+   foreach(var status in texts.Where(t=>t.name=="L_planned" || t.name=="L_available"))status.gameObject.SetActive(false);
+  }
+ }
+ void RefreshGuideLanguage(){
+  if(!guide)return;
+  var content=guide.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="Content" && t.parent && t.parent.name=="Viewport");
+  if(!content)return;
+  for(int i=0;i<content.childCount && i<AadthiControlsCatalog.Entries.Length;i++){
+   var action=content.GetChild(i).GetComponentsInChildren<TMP_Text>(true).FirstOrDefault(t=>t.name=="ControlAction");
+   if(action)action.text=AadthiControlsCatalog.Entries[i].Description(language);
+  }
  }
  public void SetLanguage(int value) {if(updating)return; language=Mathf.Clamp(value,0,2);PlayerPrefs.SetInt("AM.Royal.Language",language); PlayerPrefs.Save();RefreshText();}
  public void RefreshText() {
@@ -124,6 +197,7 @@ public class RoyalUI : MonoBehaviour {
   var exitStatus=Find<TMP_Text>("ExitStatus");if(exitStatus)exitStatus.text=errorKey=="exitEditor"?T(errorKey):"";
   var guideButton=Find<TMP_Text>("GuideContinueLabel");if(guideButton)guideButton.text=T(journey?"start":"continue");
   if(selectionMessage)selectionMessage.text=string.IsNullOrEmpty(selectedCharacter)?"":T("selected")+T(selectedCharacter=="Male"?"male":"female");
+  RefreshGuideLanguage();
   foreach(var shape in GetComponentsInChildren<RoyalIndicText>(true))shape.Refresh();
   updating=false;
   var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.RefreshVisibleText();var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.RefreshText();
@@ -190,7 +264,7 @@ public class RoyalUI : MonoBehaviour {
   Destroy(gameObject);
  }
  void ReturnHome(){Show("Home");var bg=Find<RectTransform>("Atmosphere");if(bg)bg.gameObject.SetActive(true);}
- void OnDestroy(){SceneManager.sceneLoaded-=OnJourneyLoaded;}
+ void OnDestroy(){SceneManager.sceneLoaded-=OnJourneyLoaded;if(paperFoldSound)Destroy(paperFoldSound);}
 }
 
 }

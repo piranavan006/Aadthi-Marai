@@ -76,7 +76,9 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     {
         // Let all health defeat listeners finish before clearing mission state.
         yield return null;
+        var checkpoint = GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>();
         ResetAdventureAfterDeath();
+        if (checkpoint) checkpoint.PrepareDeathRestart();
         int index = SceneUtility.GetBuildIndexByScenePath(StartingScenePath);
         if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
 #if UNITY_EDITOR
@@ -88,10 +90,8 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     static void ResetAdventureAfterDeath()
     {
         TempleGuardianMission.ResetAdventureProgress();
-        var launch = AadthiMarai.Royal.RoyalAdventureSession.TakePendingLaunch();
-        string playerId = launch != null && !string.IsNullOrWhiteSpace(launch.PlayerId)
-            ? launch.PlayerId : PlayerPrefs.GetString("AM.Royal.PlayerId", "");
-        if (!string.IsNullOrWhiteSpace(playerId))
-            AadthiMarai.Royal.RoyalAdventureSaveStore.Clear(playerId);
+        AadthiMarai.Royal.RoyalAdventureSession.TakePendingLaunch();
+        // Death restarts the current run, but must not erase the last saved
+        // puzzle checkpoint. Only an explicit New Game replaces that save.
     }
 }

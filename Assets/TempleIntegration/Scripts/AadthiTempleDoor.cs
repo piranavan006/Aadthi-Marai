@@ -19,6 +19,7 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     public bool Opening => opening;
     float progress;
     bool opening;
+    bool wasMoving, lastMovementOpening;
 
     void Awake()
     {
@@ -29,6 +30,8 @@ public sealed class AadthiTempleDoor : MonoBehaviour
         }
         if (!heroController && hero) heroController = hero.GetComponent<CharacterController>();
         ApplyPose(0);
+        if(name.StartsWith("Southern outer gate") && !GetComponent<AadthiTempleOuterGatePuzzle>())
+            gameObject.AddComponent<AadthiTempleOuterGatePuzzle>();
     }
 
     public bool CanInteract()
@@ -42,6 +45,8 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     public void Toggle()
     {
         if (!CanInteract()) return;
+        var puzzle=GetComponent<AadthiTempleOuterGatePuzzle>();
+        if(puzzle && !puzzle.Solved){puzzle.Open();return;}
         if (TempleGuardianMission.Instance && TempleGuardianMission.Instance.IsEntrance(this) && TempleGuardianMission.Instance.EntranceLocked) return;
         opening = !opening;
     }
@@ -58,9 +63,14 @@ public sealed class AadthiTempleDoor : MonoBehaviour
         {
             // Inward-opening entrance leaves swing away from a player outside.
             bool safeOutside = edgeHinges && opening && hero && transform.InverseTransformPoint(hero.position).z < .6f;
-            if (!safeOutside) return;
+            if (!safeOutside) { wasMoving=false; return; }
         }
+        float previous=progress;
         progress = Mathf.MoveTowards(progress, opening ? 1 : 0, Time.deltaTime / Mathf.Max(.1f, openingSeconds));
+        bool moving=!Mathf.Approximately(previous,progress);
+        if(moving && (!wasMoving || lastMovementOpening!=opening))
+            AadthiEncounterAudio.Play(transform.position,opening?AadthiEncounterAudio.Cue.GateOpen:AadthiEncounterAudio.Cue.GateClose,.9f);
+        wasMoving=moving;lastMovementOpening=opening;
         ApplyPose(Mathf.SmoothStep(0, 1, progress));
     }
 

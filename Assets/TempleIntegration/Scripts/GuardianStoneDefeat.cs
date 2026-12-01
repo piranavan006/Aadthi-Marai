@@ -24,6 +24,7 @@ public static class GuardianStoneDefeat
         }
         if (!statue) yield break;
         GuardianStoneAudio.Play(statue, GuardianStoneAudio.Cue.Break);
+        AadthiEncounterAudio.Play(statue.position,AadthiEncounterAudio.Cue.StoneBreak,.8f);
         var filter = statue.GetComponent<MeshFilter>();
         var source = statue.GetComponent<MeshRenderer>();
         if (!filter || !source || !filter.sharedMesh || !filter.sharedMesh.isReadable)

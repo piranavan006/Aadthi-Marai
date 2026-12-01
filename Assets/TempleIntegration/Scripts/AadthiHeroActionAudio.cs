@@ -9,12 +9,12 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     CharacterController motor;
     AadthiKatanaCombat combat;
     JungleHealth health;
-    AudioSource source, footstepSource;
+    AudioSource source, footstepSource, swingSource;
     AudioClip step, swing, hurt;
     AudioClip[] footsteps;
     Transform leftFoot, rightFoot;
     float previousDifference, nextStepTime, distance;
-    bool trackingFeet;
+    bool trackingFeet, swingQueued;
     int lastFoot, lastClip = -1;
     int lastSwings;
     public int StepsPlayed { get; private set; }
@@ -30,8 +30,12 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         source.playOnAwake=false; source.spatialBlend=0f; source.volume=1f;
         footstepSource=gameObject.AddComponent<AudioSource>();
         footstepSource.playOnAwake=false; footstepSource.spatialBlend=0f; footstepSource.volume=1f;
+        swingSource=gameObject.AddComponent<AudioSource>();
+        swingSource.playOnAwake=false; swingSource.spatialBlend=0f; swingSource.volume=1f;
         footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
-        step=MakeEffect("Footstep fallback",0); swing=MakeEffect("Katana swing",1); hurt=MakeEffect("Damage impact",2);
+        step=MakeEffect("Footstep fallback",0);
+        swing=Resources.Load<AudioClip>("RealisticSfx/SwordSwing") ?? MakeEffect("Katana swing",1);
+        hurt=Resources.Load<AudioClip>("RealisticSfx/BodyImpact") ?? MakeEffect("Damage impact",2);
         if (hero && hero.animator && hero.animator.isHuman)
         {
             leftFoot=hero.animator.GetBoneTransform(HumanBodyBones.LeftFoot);
@@ -47,8 +51,15 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         if (combat && combat.Swings!=lastSwings)
         {
             lastSwings=combat.Swings;
-            source.pitch=Random.Range(.94f,1.06f); source.PlayOneShot(swing,.85f); SwingsPlayed++;
+            swingQueued=true;
         }
+        // Play the whoosh as the blade moves forward, after the wind-up.
+        if (swingQueued && combat && combat.IsAttacking && combat.Progress>=.24f)
+        {
+            swingQueued=false;
+            swingSource.pitch=Random.Range(.97f,1.03f); swingSource.PlayOneShot(swing,.78f); SwingsPlayed++;
+        }
+        else if (swingQueued && combat && !combat.IsAttacking) swingQueued=false;
     }
     // LateUpdate sees the animated feet after the Animator has evaluated this frame.
     void LateUpdate()
@@ -104,7 +115,7 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     static AudioClip MakeEffect(string label,int type)
     {
         const int rate=22050;
-        float length=type==0 ? .22f : type==1 ? .32f : .34f;
+        float length=type==0 ? .22f : type==1 ? .38f : .34f;
         float[] samples=new float[Mathf.CeilToInt(rate*length)];
         var random=new System.Random(31+type);
         float low=0, peak=.001f;
@@ -115,7 +126,9 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
             low+=(noise-low)*(type==1 ? .3f : .08f);
             float env=type==1 ? Mathf.Sin(Mathf.PI*p)*Mathf.Sin(Mathf.PI*p) : Mathf.Exp(-p*(type==0 ? 6f : 5f));
             float tone=Mathf.Sin(2*Mathf.PI*(type==0 ? 95f : 135f)*t);
-            samples[i]=(type==1 ? low*.7f : low*.7f+tone*.25f)*env;
+            // A short filtered air sweep and faint metal ring track the blade,
+            // while impact sounds are played only when a target is struck.
+            samples[i]=type==1 ? ((noise-low)*.35f+low*.55f+Mathf.Sin(2f*Mathf.PI*780f*t)*.035f)*env : (low*.7f+tone*.25f)*env;
             peak=Mathf.Max(peak,Mathf.Abs(samples[i]));
         }
         float gain=.85f/peak;
@@ -127,6 +140,8 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     void OnDestroy()
     {
         if (health) health.onDamaged.RemoveListener(PlayHurt);
-        if (step) Destroy(step); if (swing) Destroy(swing); if (hurt) Destroy(hurt);
+        if (step) Destroy(step);
+        if (swing && swing.name=="Katana swing") Destroy(swing);
+        if (hurt && hurt.name=="Damage impact") Destroy(hurt);
     }
 }

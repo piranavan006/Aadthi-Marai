@@ -9,6 +9,9 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
     SkinnedMeshRenderer skinned;
     Mesh runtimeMesh;
     Transform leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot;
+    Transform leftArm, rightArm, leftElbow, rightElbow;
+    bool weaponOnRight;
+    float attackPose, attackBend;
     Vector3 previousPosition;
     float stride = .35f, movementBlend, ankleHeight;
     const float hipHeight = 3.35f, kneeHeight = 1.65f, cycleDistance = 1.7f;
@@ -41,6 +44,10 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         rightShin = NewBone("Right knee", rightThigh, new Vector3(.16f, 0f, kneeHeight-hipHeight));
         leftFoot = NewBone("Left ankle", leftShin, new Vector3(-.10f, 0f, ankleHeight-kneeHeight));
         rightFoot = NewBone("Right ankle", rightShin, new Vector3(.10f, 0f, ankleHeight-kneeHeight));
+        leftArm = NewBone("Left stone shoulder", root, new Vector3(centreX-1.30f, 0f, 6.55f));
+        rightArm = NewBone("Right stone shoulder", root, new Vector3(centreX+1.30f, 0f, 6.55f));
+        leftElbow = NewBone("Left stone elbow", leftArm, new Vector3(-.58f,.16f,-.85f));
+        rightElbow = NewBone("Right stone elbow", rightArm, new Vector3(.58f,.16f,-.85f));
         // The ankle rings are separate decorative meshes; keep them attached
         // to the same lower leg as the skinned stone foot.
         foreach (var detail in GetComponentsInChildren<MeshRenderer>(true))
@@ -50,7 +57,7 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
             float x = transform.InverseTransformPoint(detailTransform.position).x;
             detailTransform.SetParent(x < centreX ? leftShin : rightShin, true);
         }
-        var bones = new[] { root, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot };
+        var bones = new[] { root, leftThigh, rightThigh, leftShin, rightShin, leftFoot, rightFoot, leftArm, rightArm, leftElbow, rightElbow };
         var bindposes = new Matrix4x4[bones.Length];
         for (int i = 0; i < bones.Length; i++)
             bindposes[i] = bones[i].worldToLocalMatrix * holder.transform.localToWorldMatrix;
@@ -82,10 +89,23 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
             // The original foot and shin are overlapping surfaces, not a
             // continuous ankle. Keep both on the shin to avoid opening a gap.
             bool isRight = right > left;
-            weights[i] = new BoneWeight {
-                boneIndex0 = 0, weight0 = 1f-leg,
+            // Fade into the shoulders to keep the carved chest and arm joined.
+            float side = Mathf.Abs(p.x-centreX);
+            float arm = Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.02f,1.65f,side)) *
+                        Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(4.25f,4.90f,p.z)) *
+                        (1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(7.15f,7.70f,p.z)));
+            if (arm > .001f && leg < .001f)
+            {
+                float forearm=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(5.25f,5.95f,p.z));
+                weights[i]=new BoneWeight { boneIndex0=0,weight0=1f-arm,
+                    boneIndex1=isRight?8:7,weight1=arm*(1f-forearm),
+                    boneIndex2=isRight?10:9,weight2=arm*forearm };
+            }
+            else weights[i] = new BoneWeight {
+                boneIndex0 = 0, weight0 = (1f-leg)*(1f-arm),
                 boneIndex1 = isRight ? 2 : 1, weight1 = leg*(1f-shin),
-                boneIndex2 = isRight ? 4 : 3, weight2 = leg*shin
+                boneIndex2 = isRight ? 4 : 3, weight2 = leg*shin,
+                boneIndex3 = isRight ? 8 : 7, weight3 = (1f-leg)*arm
             };
         }
         runtimeMesh.vertices = vertices;
@@ -111,6 +131,16 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         return t;
     }
 
+    // Keep the separate mace meshes attached to the sculpted weapon hand.
+    public void AttachMace(Transform mace)
+    {
+        if (!mace || !leftArm || !rightArm) return;
+        weaponOnRight = transform.InverseTransformPoint(mace.position).x >= .78f;
+        mace.SetParent(weaponOnRight ? rightElbow : leftElbow, true);
+    }
+
+    public void SetAttackPose(float angle, float elbowBend = 0f) { attackPose = angle; attackBend = elbowBend; }
+
     void LateUpdate()
     {
         if (!skinned) return;
@@ -126,8 +156,17 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         // Progress follows actual travelled distance, not time spent blocked.
         AnimateLeg(leftThigh, leftShin, leftFoot, Mathf.Repeat(stride, 1f));
         AnimateLeg(rightThigh, rightShin, rightFoot, Mathf.Repeat(stride + .5f, 1f));
+        float walk = Mathf.Sin(stride * Mathf.PI * 2f) * 16f * movementBlend;
+        leftArm.localRotation = Quaternion.Euler(-walk + (weaponOnRight ? -attackPose*.25f : attackPose), 0f, 0f);
+        rightArm.localRotation = Quaternion.Euler(walk + (weaponOnRight ? attackPose : -attackPose*.25f), 0f, 0f);
+        leftElbow.localRotation = Quaternion.Euler(weaponOnRight ? -walk*.12f : attackBend-walk*.12f, 0f, 0f);
+        rightElbow.localRotation = Quaternion.Euler(weaponOnRight ? attackBend+walk*.12f : walk*.12f, 0f, 0f);
         if (target > 0f && movementBlend > .25f)
         {
+            if (Mathf.FloorToInt(stride + .38f) > Mathf.FloorToInt(previousStride + .38f))
+                AadthiEncounterAudio.Play(leftFoot.position, AadthiEncounterAudio.Cue.StoneTurn, .28f);
+            if (Mathf.FloorToInt(stride + .88f) > Mathf.FloorToInt(previousStride + .88f))
+                AadthiEncounterAudio.Play(rightFoot.position, AadthiEncounterAudio.Cue.StoneTurn, .28f);
             if (Mathf.FloorToInt(stride) > Mathf.FloorToInt(previousStride))
                 GuardianStoneAudio.Play(leftFoot, GuardianStoneAudio.Cue.Footstep);
             if (Mathf.FloorToInt(stride + .5f) > Mathf.FloorToInt(previousStride + .5f))
@@ -148,7 +187,7 @@ public sealed class TempleGuardianLegMotion : MonoBehaviour
         {
             float swing = (phase - stance) / (1f - stance);
             along = Mathf.Lerp(-.5f, .5f, Mathf.SmoothStep(0f, 1f, swing));
-            lift = Mathf.Sin(swing * Mathf.PI) * .40f;
+            lift = Mathf.Sin(swing * Mathf.PI) * .52f;
         }
         float localForwardScale = transform.TransformVector(Vector3.up).magnitude;
         float localVerticalScale = transform.TransformVector(Vector3.forward).magnitude;

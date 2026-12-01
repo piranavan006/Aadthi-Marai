@@ -24,6 +24,12 @@ public sealed class JungleHealth : MonoBehaviour
         nextDamageTime = float.NegativeInfinity;
         HealthChanged?.Invoke(CurrentHealth, maximumHealth);
     }
+    public void RestoreCheckpointHealth(float amount)
+    {
+        if(float.IsNaN(amount)||float.IsInfinity(amount))return;
+        CurrentHealth=Mathf.Clamp(amount,1f,maximumHealth);LastDamage=0f;nextDamageTime=float.NegativeInfinity;
+        HealthChanged?.Invoke(CurrentHealth,maximumHealth);
+    }
     // Returns true only when health actually increases; never revives a defeated hero.
     public bool Heal(float amount)
     {
