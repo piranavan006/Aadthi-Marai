@@ -1,0 +1,84 @@
+using UnityEngine;
+
+// Shoulder reach -> contact -> straight extraction -> forward arc -> low carry.
+public class AadthiKatanaReach : MonoBehaviour
+{
+    public const float GripPhase=.30f;
+    Transform hero,upper,lower,hand,mount;
+    AadthiKatanaGrip grip;
+    Vector3 rightLocal,gripLocal,restPalmLocal;
+    Quaternion storedRotation,heldWristLocal,animatedUpperLocal,animatedLowerLocal,heldUpperOffset,heldLowerOffset;
+    float phase;
+    bool moving,holding;
+    public Quaternion SwordRotation { get; private set; }
+    public int IKFrameCount { get; private set; }
+    public Vector3 CurrentPalmTarget { get; private set; }
+    public Vector3 GripCenter => grip ? grip.Center : transform.position;
+    public float GripWeight => moving ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(.21f,.30f,phase)) : holding?1:0;
+    Vector3 Right=>hero.TransformDirection(rightLocal).normalized;
+    Vector3 Forward=>Vector3.Cross(Right,hero.up).normalized;
+
+    public bool Begin(Animator animator,Transform wrist,Transform socket,Vector3 position,Quaternion rotation)
+    {
+        if(!animator || !animator.isHuman || animator.gameObject!=gameObject || !socket)return false;
+        var owner=animator.GetComponentInParent<AadthiHeroMovement>();if(!owner)return false;
+        hero=owner.transform;mount=socket;
+        upper=animator.GetBoneTransform(HumanBodyBones.RightUpperArm);lower=animator.GetBoneTransform(HumanBodyBones.RightLowerArm);hand=wrist;
+        var left=animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);if(!upper||!lower||!hand||!left)return false;
+        grip=animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=animator.gameObject.AddComponent<AadthiKatanaGrip>();if(!grip.Bind(animator))return false;
+        rightLocal=hero.InverseTransformDirection(Vector3.ProjectOnPlane(upper.position-left.position,hero.up).normalized);
+        var target=mount.Find("Katana Grip Target");
+        gripLocal=target?target.localPosition:position+rotation*new Vector3(0,-.065f,0);
+        if(!holding)restPalmLocal=hero.InverseTransformPoint(GripCenter);storedRotation=rotation;phase=0;moving=true;
+        SwordRotation=grip.SwordRotation;return true;
+    }
+    public void SetPhase(float value){phase=Mathf.Clamp01(value);}
+    public void End(){moving=false;}
+    public void SetHolding(bool value){holding=value;if(value&&hand){heldWristLocal=hand.localRotation;heldUpperOffset=Quaternion.Inverse(animatedUpperLocal)*upper.localRotation;heldLowerOffset=Quaternion.Inverse(animatedLowerLocal)*lower.localRotation;}}
+    public void SetAuthoredContact(bool value){}
+    static float Ease(float t)=>Mathf.SmoothStep(0,1,Mathf.Clamp01(t));
+    static Vector3 Arc(Vector3 a,Vector3 b,Vector3 c,float t)=>(1-t)*(1-t)*a+2*(1-t)*t*b+t*t*c;
+    public Quaternion GetHeldSwordRotation(Quaternion previous)
+    {
+        if(!hero)return previous;
+        Vector3 blade=(-hero.up*.88f+Forward*.46f+Right*.12f).normalized;
+        Vector3 face=Vector3.ProjectOnPlane(Forward,blade).normalized;
+        return Quaternion.LookRotation(face,blade);
+    }
+    public void EvaluatePose()
+    {
+        if(!hand||!grip)return;
+        if(!moving){if(holding){upper.localRotation*=heldUpperOffset;lower.localRotation*=heldLowerOffset;hand.localRotation=heldWristLocal;grip.Apply(1);SwordRotation=grip.SwordRotation;}return;}
+        animatedUpperLocal=upper.localRotation;animatedLowerLocal=lower.localRotation;
+        IKFrameCount++;
+        Vector3 rest=hero.TransformPoint(restPalmLocal),contact=mount.TransformPoint(gripLocal);
+        Vector3 over=upper.position+hero.up*.15f+Right*.12f+Forward*.07f;
+        Vector3 extraction=contact+mount.up*.48f+Forward*.055f;
+        Vector3 clear=upper.position+hero.up*.27f+Right*.20f+Forward*.32f;
+        Quaternion stored=mount.rotation*storedRotation,carried=GetHeldSwordRotation(stored),desired;
+        Vector3 palm;
+        if(phase<.22f){float t=Ease(phase/.22f);palm=Arc(rest,upper.position+Right*.24f+Forward*.18f,over,t);desired=Quaternion.Slerp(carried,stored,t);}
+        else if(phase<.30f){palm=Vector3.Lerp(over,contact,Ease((phase-.22f)/.08f));desired=stored;}
+        else if(phase<.36f){palm=contact;desired=stored;}
+        else if(phase<.63f){palm=Vector3.Lerp(contact,extraction,Ease((phase-.36f)/.27f));desired=stored;}
+        else if(phase<.76f){float t=Ease((phase-.63f)/.13f);palm=Vector3.Lerp(extraction,clear,t);desired=Quaternion.Slerp(stored,carried,t*.55f);}
+        else{float t=Ease((phase-.76f)/.24f);Vector3 lowCarry=rest+Right*.075f+Forward*.06f+hero.up*.025f;palm=Arc(clear,upper.position+Right*.36f+Forward*.32f,lowCarry,t);desired=Quaternion.Slerp(Quaternion.Slerp(stored,carried,.55f),carried,t);}
+        Quaternion wrist=grip.WristForSword(desired);
+        Vector3 target=palm-grip.WristOffset(wrist),shoulder=upper.position;
+        float a=Vector3.Distance(shoulder,lower.position),b=Vector3.Distance(lower.position,hand.position);if(a<.001f||b<.001f)return;
+        Vector3 delta=target-shoulder;if(delta.sqrMagnitude<.000001f)return;
+        Vector3 axis=delta.normalized;float d=Mathf.Clamp(delta.magnitude,Mathf.Abs(a-b)+.003f,(a+b)*.995f);
+        float x=(a*a-b*b+d*d)/(2*d),y=Mathf.Sqrt(Mathf.Max(0,a*a-x*x));
+        Vector3 pole=phase<.65f?Right*.85f-Forward*.18f+hero.up*.12f:Right*.6f+Forward*.6f-hero.up*.35f;
+        Vector3 hint=Vector3.ProjectOnPlane(pole,axis).normalized;
+        if(hint.sqrMagnitude<.01f)hint=Vector3.ProjectOnPlane(hero.up,axis).normalized;
+        Vector3 elbow=shoulder+axis*x+hint*y;
+        float blend=Ease(phase/.12f);
+        Quaternion q=Quaternion.FromToRotation(lower.position-shoulder,elbow-shoulder)*upper.rotation;
+        upper.rotation=Quaternion.Slerp(upper.rotation,q,blend);
+        q=Quaternion.FromToRotation(hand.position-lower.position,shoulder+axis*d-lower.position)*lower.rotation;
+        lower.rotation=Quaternion.Slerp(lower.rotation,q,blend);
+        hand.rotation=Quaternion.Slerp(hand.rotation,wrist,blend);
+        grip.Apply(GripWeight);SwordRotation=grip.SwordRotation;CurrentPalmTarget=palm;
+    }
+}

@@ -1,0 +1,87 @@
+using UnityEngine;
+
+// Rotation-only, bounded two-bone reach. Never changes bone scales/positions.
+public class AadthiKatanaReach : MonoBehaviour
+{
+ public const float GripPhase=.40f;
+ Transform hero,upper,lower,hand,mount;
+ Vector3 rightLocal,palmCenterLocal,gripPosition,restPalmLocal;
+ Quaternion storedRotation;
+ float phase;
+ bool moving;
+ public Quaternion SwordRotation { get; private set; }
+ public int IKFrameCount { get; private set; }
+ public Vector3 CurrentPalmTarget { get; private set; }
+ public Vector3 GripCenter => hand ? hand.TransformPoint(palmCenterLocal):transform.position;
+ Vector3 Right=>hero.TransformDirection(rightLocal).normalized;
+ Vector3 Forward=>Vector3.Cross(Right,hero.up).normalized;
+ public bool Begin(Animator animator,Transform wrist,Transform socket,Vector3 position,Quaternion rotation)
+ {
+  if(!animator || !animator.isHuman || animator.gameObject!=gameObject)return false;
+  var owner=animator.GetComponentInParent<AadthiHeroMovement>();
+  if(!owner || !socket)return false;
+  hero=owner.transform;mount=socket;
+  upper=animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+  lower=animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+  hand=animator.GetBoneTransform(HumanBodyBones.RightHand);
+  var left=animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+  var middle=animator.GetBoneTransform(HumanBodyBones.RightMiddleProximal);
+  if(!upper || !lower || !hand || !left)return false;
+  rightLocal=hero.InverseTransformDirection(Vector3.ProjectOnPlane(upper.position-left.position,hero.up).normalized);
+  palmCenterLocal=hand.InverseTransformPoint(middle?Vector3.Lerp(hand.position,middle.position,.75f):hand.position);
+  var handle=mount.Find("Katana Handle");
+  gripPosition=handle?handle.localPosition:position+rotation*new Vector3(0,-.1f,0);
+  restPalmLocal=hero.InverseTransformPoint(GripCenter);
+  storedRotation=rotation;phase=0;moving=true;
+  SwordRotation=GetHeldSwordRotation(hand.rotation);return true;
+ }
+ public void SetPhase(float value){phase=Mathf.Clamp01(value);}
+ public void End(){moving=false;}
+ public void SetHolding(bool value){}
+ public void SetAuthoredContact(bool value){}
+ static float Ease(float t)=>Mathf.SmoothStep(0,1,Mathf.Clamp01(t));
+ static Vector3 Arc(Vector3 a,Vector3 b,Vector3 c,float t)=>(1-t)*(1-t)*a+2*(1-t)*t*b+t*t*c;
+ public Quaternion GetHeldSwordRotation(Quaternion previous)
+ {
+  if(!hero)return previous;
+  Vector3 blade=(-hero.up+Forward*.12f).normalized;
+  return Quaternion.LookRotation(Vector3.ProjectOnPlane(Forward,blade).normalized,blade);
+ }
+ public void EvaluatePose()
+ {
+  if(!moving || !upper || !lower || !hand)return;
+  IKFrameCount++;
+  Vector3 rest=hero.TransformPoint(restPalmLocal),grip=mount.TransformPoint(gripPosition);
+  Vector3 beside=upper.position+hero.up*.16f+Right*.045f+Forward*.035f;
+  Vector3 pull=grip+mount.up*.26f+Forward*.20f,palm;
+  Quaternion stored=mount.rotation*storedRotation,carried=GetHeldSwordRotation(stored);
+  if(phase<.27f){float t=Ease(phase/.27f);palm=Arc(rest,upper.position+Right*.12f+Forward*.20f,beside,t);SwordRotation=Quaternion.Slerp(carried,stored,t);}
+  else if(phase<.39f){palm=Vector3.Lerp(beside,grip,Ease((phase-.27f)/.12f));SwordRotation=stored;}
+  else if(phase<.44f){palm=grip;SwordRotation=stored;}
+  else if(phase<.70f){palm=Vector3.Lerp(grip,pull,Ease((phase-.44f)/.26f));SwordRotation=stored;}
+  else {float t=Ease((phase-.70f)/.30f);palm=Arc(pull,upper.position+Right*.18f+Forward*.32f,rest,t);SwordRotation=Quaternion.Slerp(stored,carried,t);}
+  float blend=Ease(phase/.12f)*Ease((1-phase)/.14f);
+  Quaternion originalUpper=upper.rotation;
+  Vector3 target=palm-(GripCenter-hand.position),shoulder=upper.position;
+  float a=Vector3.Distance(shoulder,lower.position),b=Vector3.Distance(lower.position,hand.position);
+  if(a<.001f || b<.001f)return;
+  Vector3 delta=target-shoulder;
+  if(delta.sqrMagnitude<.000001f)return;
+  Vector3 axis=delta.normalized;
+  float d=Mathf.Clamp(delta.magnitude,Mathf.Abs(a-b)+.002f,(a+b)*.97f);
+  float x=(a*a-b*b+d*d)/(2*d),y=Mathf.Sqrt(Mathf.Max(0,a*a-x*x));
+  Vector3 hint=Vector3.ProjectOnPlane(Right*.45f+Forward*.70f-hero.up*.35f,axis).normalized;
+  Vector3 animatedPlane=Vector3.ProjectOnPlane(lower.position-shoulder,axis).normalized;
+  float planeBlend=Ease(phase/.28f)*Ease((1-phase)/.28f);
+  if(animatedPlane.sqrMagnitude>.01f)hint=Vector3.Slerp(animatedPlane,hint,planeBlend).normalized;
+  if(hint.sqrMagnitude<.01f)hint=Vector3.ProjectOnPlane(hero.up,axis).normalized;
+  Vector3 elbow=shoulder+axis*x+hint*y,reachedWrist=shoulder+axis*d;
+  Quaternion turn=Quaternion.FromToRotation(lower.position-shoulder,elbow-shoulder);
+  upper.rotation=Quaternion.Slerp(originalUpper,turn*originalUpper,blend);
+  turn=Quaternion.FromToRotation(hand.position-lower.position,reachedWrist-lower.position);
+  lower.rotation=Quaternion.Slerp(lower.rotation,turn*lower.rotation,blend);
+  // Keep the Animator's wrist local rotation. Restoring a world-space hand
+  // rotation here counter-rotates the wrist against the moving forearm.
+  CurrentPalmTarget=palm;
+ }
+}
