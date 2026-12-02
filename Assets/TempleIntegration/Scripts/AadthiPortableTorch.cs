@@ -16,6 +16,7 @@ public sealed class AadthiPortableTorch : MonoBehaviour
     Transform torch, hand, flameOuter, flameInner;
     Light flameLight;
     readonly List<Material> generatedMaterials = new List<Material>();
+    Mesh flameMesh;
     bool claimed, placed, placing, heroWasBlocked;
     public bool IsPlaced => placed;
     public bool PlacementActive => placing;
@@ -89,12 +90,13 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         torch.position = pickupPosition;
         var wood = Material(new Color(.17f, .07f, .025f));
         var wrap = Material(new Color(.23f, .16f, .10f));
-        var outer = Material(new Color(1f, .19f, .008f), new Color(2.6f, .3f, .01f));
-        var inner = Material(new Color(1f, .74f, .10f), new Color(4f, 1.7f, .08f));
+        var outer = Material(new Color(.85f, .15f, .008f), new Color(1.0f, .13f, .005f));
+        var inner = Material(new Color(1f, .64f, .10f), new Color(1.6f, .55f, .03f));
         Part(PrimitiveType.Cylinder, "Wooden shaft", torch, new Vector3(0, .25f, 0), new Vector3(.055f, .38f, .055f), wood);
         Part(PrimitiveType.Cylinder, "Torch wrapping", torch, new Vector3(0, .57f, 0), new Vector3(.085f, .10f, .085f), wrap);
-        flameOuter = Part(PrimitiveType.Sphere, "Outer flame", torch, new Vector3(0, .75f, 0), new Vector3(.22f, .38f, .22f), outer);
-        flameInner = Part(PrimitiveType.Sphere, "Flame core", torch, new Vector3(0, .70f, 0), new Vector3(.12f, .22f, .12f), inner);
+        flameMesh=CreateFlameMesh();
+        flameOuter = Flame("Outer flame",new Vector3(0,.64f,0),new Vector3(.17f,.42f,.17f),outer);
+        flameInner = Flame("Flame core",new Vector3(0,.645f,-.015f),new Vector3(.09f,.25f,.09f),inner);
         var lightObject = new GameObject("Flickering warm light");
         lightObject.transform.SetParent(torch, false);
         lightObject.transform.localPosition = new Vector3(0, .77f, 0);
@@ -105,6 +107,20 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         flameLight.range = 3.2f;
         flameLight.intensity = 3.4f;
         flameLight.shadows = LightShadows.Soft;
+    }
+    Transform Flame(string label,Vector3 position,Vector3 scale,Material material)
+    {
+        var go=new GameObject(label,typeof(MeshFilter),typeof(MeshRenderer));go.transform.SetParent(torch,false);
+        go.transform.localPosition=position;go.transform.localScale=scale;go.GetComponent<MeshFilter>().sharedMesh=flameMesh;
+        go.GetComponent<MeshRenderer>().sharedMaterial=material;return go.transform;
+    }
+    static Mesh CreateFlameMesh()
+    {
+        const int sides=12;float[] heights={0f,.18f,.40f,.66f,1f};float[] widths={.32f,.5f,.43f,.23f,0f};
+        var vertices=new Vector3[heights.Length*sides];var triangles=new int[(heights.Length-1)*sides*6];int n=0;
+        for(int row=0;row<heights.Length;row++)for(int i=0;i<sides;i++){float a=i*Mathf.PI*2f/sides;vertices[row*sides+i]=new Vector3(Mathf.Cos(a)*widths[row]+heights[row]*heights[row]*.12f,heights[row],Mathf.Sin(a)*widths[row]);}
+        for(int row=0;row<heights.Length-1;row++)for(int i=0;i<sides;i++){int a=row*sides+i,b=row*sides+(i+1)%sides,c=a+sides,d=b+sides;triangles[n++]=a;triangles[n++]=c;triangles[n++]=b;triangles[n++]=b;triangles[n++]=c;triangles[n++]=d;}
+        var mesh=new Mesh{name="Tapered torch flame"};mesh.vertices=vertices;mesh.triangles=triangles;mesh.RecalculateNormals();mesh.RecalculateBounds();return mesh;
     }
 
     Material Material(Color color, Color emission = default)
@@ -127,6 +143,7 @@ public sealed class AadthiPortableTorch : MonoBehaviour
         foreach (var material in generatedMaterials)
             if (material) Destroy(material);
         generatedMaterials.Clear();
+        if(flameMesh)Destroy(flameMesh);
         if (instance == this) instance = null;
     }
 
@@ -181,8 +198,8 @@ public sealed class AadthiPortableTorch : MonoBehaviour
 #endif
         float flicker = Mathf.PerlinNoise(Time.time * 6.7f, 0f);
         if (flameLight) flameLight.intensity = placed ? 1.2f + flicker * .25f : claimed ? 2.5f + flicker * .6f : 2.8f + flicker * 1.1f;
-        if (flameOuter) flameOuter.localScale = new Vector3(.19f + flicker * .04f, .34f + flicker * .11f, .19f + flicker * .04f);
-        if (flameInner) flameInner.localPosition = new Vector3(Mathf.Sin(Time.time * 8f) * .012f, .70f, 0);
+        if (flameOuter){flameOuter.localScale = new Vector3(.15f+flicker*.035f,.36f+flicker*.12f,.15f+flicker*.035f);flameOuter.localRotation=Quaternion.Euler(Mathf.Sin(Time.time*5f)*5f,0,Mathf.Sin(Time.time*6.3f)*8f);}
+        if (flameInner){flameInner.localPosition = new Vector3(Mathf.Sin(Time.time*8f)*.01f,.645f,-.015f);flameInner.localRotation=Quaternion.Euler(0,0,Mathf.Sin(Time.time*7f)*5f);}
     }
 
     void LateUpdate()

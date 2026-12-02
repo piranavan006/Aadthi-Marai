@@ -11,11 +11,11 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     JungleHealth health;
     AudioSource source, footstepSource, swingSource;
     AudioClip step, swing, hurt;
-    AudioClip[] footsteps;
+    AudioClip[] footsteps, swordSwings;
     Transform leftFoot, rightFoot;
     float previousDifference, nextStepTime, distance;
     bool trackingFeet, swingQueued;
-    int lastFoot, lastClip = -1;
+    int lastFoot, lastClip = -1, lastSwordSwing = -1;
     int lastSwings;
     public int StepsPlayed { get; private set; }
     public int SwingsPlayed { get; private set; }
@@ -33,6 +33,8 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         swingSource=gameObject.AddComponent<AudioSource>();
         swingSource.playOnAwake=false; swingSource.spatialBlend=0f; swingSource.volume=1f;
         footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
+        // Short recorded swishes: no metallic collision is played on a miss.
+        swordSwings=Resources.LoadAll<AudioClip>("KatanaSwings");
         step=MakeEffect("Footstep fallback",0);
         swing=Resources.Load<AudioClip>("RealisticSfx/SwordSwing") ?? MakeEffect("Katana swing",1);
         hurt=Resources.Load<AudioClip>("RealisticSfx/BodyImpact") ?? MakeEffect("Damage impact",2);
@@ -54,10 +56,17 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
             swingQueued=true;
         }
         // Play the whoosh as the blade moves forward, after the wind-up.
-        if (swingQueued && combat && combat.IsAttacking && combat.Progress>=.24f)
+        if (swingQueued && combat && combat.IsAttacking && combat.Progress>=.33f)
         {
             swingQueued=false;
-            swingSource.pitch=Random.Range(.97f,1.03f); swingSource.PlayOneShot(swing,.78f); SwingsPlayed++;
+            AudioClip clip=swing;
+            if(swordSwings!=null && swordSwings.Length>0)
+            {
+                int index=Random.Range(0,swordSwings.Length);
+                if(swordSwings.Length>1 && index==lastSwordSwing)index=(index+1)%swordSwings.Length;
+                lastSwordSwing=index;clip=swordSwings[index];
+            }
+            if(clip){swingSource.pitch=Random.Range(.97f,1.03f);swingSource.PlayOneShot(clip,.8f);SwingsPlayed++;}
         }
         else if (swingQueued && combat && !combat.IsAttacking) swingQueued=false;
     }
