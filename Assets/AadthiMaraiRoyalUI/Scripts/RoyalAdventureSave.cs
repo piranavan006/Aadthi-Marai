@@ -212,7 +212,7 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
    RoyalAdventureSaveStore.SaveCheckpoint(playerId,gameObject.scene.name,JsonUtility.ToJson(data));
   return true;
  }
- void OnGUI(){if(Time.unscaledTime<checkpointNoticeUntil){float w=Mathf.Min(480f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height*.18f,w,42f),"Zipline இறங்குமிடம்  •  சேமிப்பிடம் அடைந்தது");}}
+ void OnGUI(){if(!hero||hero.IsDead||(health&&health.IsDefeated))return;if(Time.unscaledTime<checkpointNoticeUntil){float w=Mathf.Min(480f,Screen.width-20f);AadthiTamilGUI.Box(new Rect((Screen.width-w)*.5f,Screen.height*.18f,w,42f),"Zipline இறங்குமிடம்  •  சேமிப்பிடம் அடைந்தது");}}
 }
 
 }

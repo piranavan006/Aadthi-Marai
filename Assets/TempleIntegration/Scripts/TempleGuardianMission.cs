@@ -1120,7 +1120,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     void OnGUI()
     {
-        if(!ready || AadthiGameSettings.MenuVisible)return;
+        if(!ready || !hero || hero.IsDead || (heroHealth && heroHealth.IsDefeated) || AadthiGameSettings.MenuVisible)return;
         if(Time.time<noticeUntil) AadthiTamilGUI.Box(new Rect(Screen.width*.5f-320,35,640,60),notice,17);
         string objective;
         switch(progress.Current)
@@ -1260,7 +1260,7 @@ public sealed class TemplePastVision : MonoBehaviour
     }
     void OnGUI()
     {
-        if(!started)return;float t=Time.unscaledTime-began;float fade=.22f*Mathf.Max(1f-Mathf.Clamp01(t/.5f),Mathf.Clamp01((t-(Duration-.65f))/.65f));
+        if(!started || !hero || hero.IsDead)return;float t=Time.unscaledTime-began;float fade=.22f*Mathf.Max(1f-Mathf.Clamp01(t/.5f),Mathf.Clamp01((t-(Duration-.65f))/.65f));
         var old=GUI.color;GUI.depth=-500;GUI.color=new Color(.03f,.025f,.018f,.88f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);GUI.DrawTexture(new Rect(0,Screen.height*.925f,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);
         GUI.color=new Color(.72f,.48f,.22f,.10f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
         GUI.color=new Color(.02f,.015f,.01f,fade);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);GUI.color=old;

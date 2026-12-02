@@ -89,6 +89,7 @@ public sealed class AadthiMedkit : MonoBehaviour
 
     void OnGUI()
     {
+        if (!hero || hero.IsDead || (health && health.IsDefeated)) return;
         if (HasBridgeClue && Time.unscaledTime < clueUntil && !AadthiGameSettings.MenuVisible)
         {
             float w = Mathf.Min(590f, Screen.width - 30f);
