@@ -355,7 +355,7 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
     }
     void OnGUI()
     {
-        if(!hero)return;
+        if(!hero || hero.IsDead)return;
         if(notesOpen||mechanismOpen){
             float w=Mathf.Min(880f,Screen.width-40f),h=Mathf.Min(610f,Screen.height-40f),x=(Screen.width-w)*.5f,y=(Screen.height-h)*.5f;GUI.Box(new Rect(x,y,w,h),"");
             if(notesOpen){

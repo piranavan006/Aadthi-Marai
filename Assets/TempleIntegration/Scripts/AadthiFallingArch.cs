@@ -14,7 +14,7 @@ public sealed class AadthiFallingArch : MonoBehaviour
     AadthiHeroMovement hero;
     JungleHealth health;
     readonly bool[] triggered=new bool[3], heroHit=new bool[3];
-    AudioClip rumble, collapseSound, stoneImpact;
+    AudioClip rumble, collapseSound, stoneImpact, stoneMovement;
     readonly AudioSource[] archSounds=new AudioSource[3];
     readonly float[] nextImpactSound=new float[3];
     Material dustMaterial; Texture2D dustTexture;
@@ -39,10 +39,13 @@ public sealed class AadthiFallingArch : MonoBehaviour
         if(hero)health=hero.GetComponent<JungleHealth>();
         // Imported clips are configured without preload: request them before
         // the player reaches an arch, rather than on the exact impact frame.
-        stoneImpact=Resources.Load<AudioClip>("GuardianAudio/StoneImpact");
+        // Recorded rock movement and impact replace the synthetic, tonal fall.
+        stoneImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact") ?? Resources.Load<AudioClip>("GuardianAudio/StoneImpact");
+        stoneMovement=Resources.Load<AudioClip>("RealisticSfx/StoneMove");
         if(stoneImpact)stoneImpact.LoadAudioData();
-        rumble=CreateRumble();
-        collapseSound=CreateCollapseSound();
+        if(stoneMovement)stoneMovement.LoadAudioData();
+        if(!stoneMovement)rumble=CreateRumble();
+        if(!stoneImpact)collapseSound=CreateCollapseSound();
         CacheArchStones();
     }
     void CacheArchStones()
@@ -93,11 +96,10 @@ public sealed class AadthiFallingArch : MonoBehaviour
         stones.Sort((a,b)=>Mathf.Abs(a.position.z-ArchZ).CompareTo(Mathf.Abs(b.position.z-ArchZ)));
         Vector3 crown=new Vector3(ArchX[index],stones[0].position.y,ArchZ);
         var soundObject=new GameObject("Arch cracking sound");soundObject.transform.SetParent(transform,false);soundObject.transform.position=crown;
-        var audioSource=soundObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=.15f;audioSource.minDistance=14f;audioSource.maxDistance=65f;audioSource.priority=64;
+        var audioSource=soundObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=.75f;audioSource.minDistance=14f;audioSource.maxDistance=65f;audioSource.priority=64;
         archSounds[index]=audioSource;
-        if(!rumble)rumble=CreateRumble();
-        if(!collapseSound)collapseSound=CreateCollapseSound();
-        if(rumble)audioSource.PlayOneShot(rumble,.9f);
+        if(stoneMovement)audioSource.PlayOneShot(stoneMovement,.75f);
+        else if(rumble)audioSource.PlayOneShot(rumble,.7f);
         Destroy(soundObject,8f);
         warningUntil=Time.time+2.2f;
         EmitDust(crown,35,1.2f);
@@ -116,7 +118,8 @@ public sealed class AadthiFallingArch : MonoBehaviour
         EmitDust(crown,50,1.8f);
         // This prebuilt clip includes crack, tumbling, and successive ground
         // impacts, so the event is audible even when no collision is reported.
-        if(audioSource && collapseSound)audioSource.PlayOneShot(collapseSound,1f);
+        if(audioSource && stoneImpact)audioSource.PlayOneShot(stoneImpact,.8f);
+        else if(audioSource && collapseSound)audioSource.PlayOneShot(collapseSound,.8f);
         // Let the top thirteen stones fall, keeping the pillars and lower arch ends intact.
         var falling=new List<Transform>();
         foreach(var stone in stones)if(stone && Mathf.Abs(stone.position.z-ArchZ)<3.15f)falling.Add(stone);

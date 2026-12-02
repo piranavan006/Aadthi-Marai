@@ -272,7 +272,7 @@ public sealed class AadthiPortableTorch : MonoBehaviour
 
     void OnGUI()
     {
-        if (!hero || hero.UiInputBlocked || (map && map.IsOpen)) return;
+        if (!hero || hero.IsDead || hero.UiInputBlocked || (map && map.IsOpen)) return;
         string text = !claimed && Vector3.Distance(hero.transform.position, pickupPosition) <= 2.3f
             ? "[K] TAKE TORCH" : claimed && Time.time < messageUntil ? torchMessage : null;
         if (text == null) return;

@@ -152,7 +152,7 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
 
     void OnGUI()
     {
-        if (!started || finished) return;
+        if (!started || finished || !hero || hero.IsDead || (health && health.IsDefeated)) return;
         var rect = new Rect(Screen.width * .5f - 245f, 50f, 490f, 48f);
         AadthiTamilGUI.Box(rect, "பாறை உருள்கிறது! பக்க ஒதுக்கிடத்தில் ஒளியுங்கள்");
     }

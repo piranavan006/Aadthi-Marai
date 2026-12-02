@@ -43,9 +43,6 @@ public sealed class AadthiMarkedClue : MonoBehaviour
     Transform fragmentVisual;
     readonly Quaternion[] boneBase = new Quaternion[2], boneApplied = new Quaternion[2];
     readonly bool[] boneShaken = new bool[2];
-    readonly Quaternion[] guardBase = new Quaternion[4], guardApplied = new Quaternion[4];
-    readonly bool[] guardActive = new bool[4];
-    Vector3 hipBase,hipApplied;bool hipGuardActive;
 
     void OnEnable()
     {
@@ -142,6 +139,7 @@ public sealed class AadthiMarkedClue : MonoBehaviour
 
     void OnGUI()
     {
+        if(movement && movement.IsDead)return;
         if(!chapterEnding){
             if(Recorded && RevealFinished && movement && !movement.IsDead)
                 AadthiTamilGUI.Box(new Rect(Screen.width*.5f-300,Screen.height*.15f,600,45),"துண்டை எடுத்துவிட்டீர்கள். அறையிலிருந்து வெளியேறுங்கள்.",16);
@@ -307,50 +305,13 @@ public sealed class AadthiMarkedClue : MonoBehaviour
             boneBase[i]=current;
             // Look around in place while the chamber shakes. Rotate around
             // world-up converted into this particular rig's bone space.
-            float look=Mathf.Sin(revealTime*1.15f)*shake*(i==0?9f:28f);
+            float look=Mathf.Sin(revealTime*1.15f)*shake*(i==0?5f:16f);
             Vector3 localUp=bone.InverseTransformDirection(Vector3.up);
             boneApplied[i]=current*Quaternion.AngleAxis(look,localUp)*Quaternion.Euler((i==0?6f:0f)*shake+Mathf.Sin(revealTime*16f+i)*shake*1.2f,0f,Mathf.Sin(revealTime*18f+i)*shake*1.8f);
             bone.localRotation=boneApplied[i];boneShaken[i]=true;
         }
-        // Brace against the falling masonry: lower the body and bring both
-        // hands toward the head while the room shakes, then restore the pose.
-        var anim=movement.animator;var hips=anim.GetBoneTransform(HumanBodyBones.Hips);
-        if(hips)
-        {
-            Vector3 current=hips.localPosition;
-            if(hipGuardActive && Vector3.Distance(current,hipApplied)<.0001f)current=hipBase;
-            // This avatar's hips have a strongly scaled, rotated parent.
-            // A local 0.16 offset sent the visible body ~22 metres sideways.
-            // Convert the intended small world-space crouch into parent space.
-            Vector3 crouchWorld=Vector3.down*(shake*.10f);
-            hipBase=current;hipApplied=current+(hips.parent?hips.parent.InverseTransformVector(crouchWorld):crouchWorld);
-            hips.localPosition=shake>0f?hipApplied:current;hipGuardActive=shake>0f;
-        }
-        var head=anim.GetBoneTransform(HumanBodyBones.Head);
-        GuardArm(anim,HumanBodyBones.LeftUpperArm,HumanBodyBones.LeftLowerArm,HumanBodyBones.LeftHand,head,-1f,0,shake);
-        GuardArm(anim,HumanBodyBones.RightUpperArm,HumanBodyBones.RightLowerArm,HumanBodyBones.RightHand,head,1f,2,shake);
-    }
-
-    void GuardArm(Animator anim,HumanBodyBones upperId,HumanBodyBones lowerId,HumanBodyBones handId,Transform head,float side,int index,float weight)
-    {
-        var upper=anim.GetBoneTransform(upperId);var lower=anim.GetBoneTransform(lowerId);var hand=anim.GetBoneTransform(handId);
-        if(!upper||!lower||!hand||!head)return;
-        var joints=new[]{upper,lower};
-        for(int j=0;j<2;j++)
-        {
-            int k=index+j;var current=joints[j].localRotation;
-            if(guardActive[k] && Quaternion.Angle(current,guardApplied[k])<.05f)current=guardBase[k];
-            joints[j].localRotation=current;guardBase[k]=current;guardActive[k]=false;
-        }
-        if(weight<=0f || movement.IsDead)return;
-        Vector3 target=head.position+head.right*(side*.17f)+Vector3.up*.06f;
-        for(int j=0;j<2;j++)
-        {
-            var joint=joints[j];Vector3 from=hand.position-joint.position,to=target-joint.position;
-            if(from.sqrMagnitude>.0001f && to.sqrMagnitude>.0001f)
-                joint.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(from,to),weight*(j==0?.7f:.5f))*joint.rotation;
-            guardApplied[index+j]=joint.localRotation;guardActive[index+j]=true;
-        }
+        // Keep the authored idle arms: the procedural hand-to-head IK put
+        // both gloves through the face and could twist the scaled avatar rig.
     }
 
     void CreateFragment()

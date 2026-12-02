@@ -401,6 +401,7 @@ public sealed class AadthiCaveRockfall : MonoBehaviour
         }
     }
     void OnGUI() {
+        if(!hero || hero.IsDead || (health && health.IsDefeated))return;
         if(triggered&&!impacted&&elapsed<2.1f) {
             var style=new GUIStyle(GUI.skin.box){fontSize=16,alignment=TextAnchor.MiddleCenter};
             GUI.Box(new Rect(Screen.width*.5f-170,50,340,38),"ROCKFALL — MOVE ASIDE",style);

@@ -267,63 +267,12 @@ public class AadthiFollowCamera : MonoBehaviour
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         float visibleDistance = ClearDistance(smoothedFocus, rotation);
         const float bodyClearance = 1.8f;
-        bool inClueChamber = AadthiClueChamberDoor.ContainsPoint(target.position);
-        if (inClueChamber)
-        {
-            // Retain the player's desired yaw, but slide the view around a
-            // nearby obstacle so the camera stays outside the character.
-            // Limit correction to less than a quarter-turn to avoid reversing
-            // the apparent mouse/movement direction in this confined room.
-            float correction=0f;
-            if(visibleDistance<bodyClearance)
-            {
-                float best=visibleDistance;
-                foreach(float angle in ChamberAngles)
-                {
-                    float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,yaw+angle,0f));
-                    if(clear>best+.01f){best=clear;correction=angle;}
-                    if(clear>=bodyClearance)break;
-                }
-                // In a tight corner the only clear view can be on the other
-                // side of the player; do not push the camera into their body.
-                if(best<bodyClearance)foreach(float angle in ChamberEmergencyAngles)
-                {
-                    float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,yaw+angle,0f));
-                    if(clear>best+.01f){best=clear;correction=angle;}
-                    if(clear>=bodyClearance)break;
-                }
-            }
-            chamberAvoidance=Mathf.MoveTowardsAngle(chamberAvoidance,correction,720f*dt);
-            rotation=Quaternion.Euler(pitch,yaw+chamberAvoidance,0f);
-            visibleDistance=ClearDistance(smoothedFocus,rotation);
-            // The interpolated orbit can cross a wall even when both endpoints
-            // are clear. Keep the camera outside the hero on every frame by
-            // choosing the nearest unobstructed view to the previous one.
-            if(visibleDistance<bodyClearance)
-            {
-                float origin=hasChamberViewYaw?lastChamberViewYaw:yaw+chamberAvoidance;
-                float bestDistance=visibleDistance;
-                float bestYaw=yaw+chamberAvoidance;
-                bool found=false;
-                for(int step=0;step<=36 && !found;step++)
-                {
-                    int sides=step==0?1:2;
-                    for(int side=0;side<sides;side++)
-                    {
-                        float candidateYaw=origin+step*5f*(side==0?1f:-1f);
-                        float clear=ClearDistance(smoothedFocus,Quaternion.Euler(pitch,candidateYaw,0f));
-                        if(clear>bestDistance){bestDistance=clear;bestYaw=candidateYaw;}
-                        if(clear>=bodyClearance){bestDistance=clear;bestYaw=candidateYaw;found=true;break;}
-                    }
-                }
-                rotation=Quaternion.Euler(pitch,bestYaw,0f);
-                visibleDistance=bestDistance;
-                chamberAvoidance=Mathf.DeltaAngle(yaw,bestYaw);
-            }
-            lastChamberViewYaw=rotation.eulerAngles.y;
-            hasChamberViewYaw=true;
-        }
-        else { chamberAvoidance=0f;hasChamberViewYaw=false; }
+        // The doorway and its narrow approach need the same stable orbit as
+        // the room: zoom in against walls instead of swinging around the hero.
+        Vector3 heroPosition=target.position;
+        bool inClueChamber = AadthiClueChamberDoor.ContainsPoint(heroPosition) ||
+            (heroPosition.x>-117f && heroPosition.x<-91f && Mathf.Abs(heroPosition.z-515.5f)<11.2f && heroPosition.y>-.5f && heroPosition.y<7.4f);
+        chamberAvoidance=0f;hasChamberViewYaw=false;
         if (visibleDistance < bodyClearance && !inClueChamber)
         {
             // Try another view around the hero before moving inside them.
@@ -356,7 +305,7 @@ public class AadthiFollowCamera : MonoBehaviour
             }
         }
         // If completely enclosed, don't render the inside of the character.
-        HideHeroForCloseCamera(!inClueChamber && currentDistance < 1.25f);
+        HideHeroForCloseCamera(currentDistance < 1.1f);
         transform.SetPositionAndRotation(destination, rotation);
     }
 

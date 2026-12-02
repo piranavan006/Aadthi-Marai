@@ -80,6 +80,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     State state;float stateStarted,nextAttack,health=MaximumHealth,verticalSpeed,hitUntil;
     bool struck,riseStarted,mountainWarrior,attackSoundPlayed;
     float motionOffset, stridePhase, nextFootRattle;
+    int riseRattleStep;
     int lastGroundedFoot;
     public bool IsDead=>state==State.Dead;
     public float Health=>health;
@@ -324,6 +325,9 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
                 riseStarted=true;leftClaw.gameObject.SetActive(true);rightClaw.gameObject.SetActive(true);
                 AadthiEncounterAudio.Play(transform.position,AadthiEncounterAudio.Cue.BoneRise,.6f);EmitRiseDust();
             }
+            // Preserve the newer bone sounds while restoring the original movement.
+            if(riseRattleStep==0 && t>=.9f){riseRattleStep=1;AadthiEncounterAudio.Play(transform.position+Vector3.up*.3f,AadthiEncounterAudio.Cue.BoneHit,.26f);}
+            if(riseRattleStep==1 && t>=1.8f){riseRattleStep=2;AadthiEncounterAudio.Play(transform.position+Vector3.up*.7f,AadthiEncounterAudio.Cue.BoneHit,.20f);}
             if (mountainWarrior) { AnimateMountainRise(t); return; }
             float hands=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.05f,.55f,t));
             float withdraw=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.65f,2.35f,t));
@@ -342,15 +346,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         if(flat.sqrMagnitude>.02f)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(flat),300f*Time.deltaTime);
         if(state==State.Windup)
         {
-            if (mountainWarrior) { AnimateMountainAttack(t, distance, delta); return; }
-            float wind=Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.50f,t));
-            float swing=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.50f,.77f,t));
-            rightArm.localRotation=Quaternion.Euler(-105f*wind+145f*swing,0,-15f);
-            leftArm.localRotation=Quaternion.Euler(-30f*wind,0,20f);
-            torso.localRotation=Quaternion.Euler(4f,25f*wind-40f*swing,0);
-            if(!struck && t>=.64f){struck=true;if(distance<1.65f && Mathf.Abs(delta.y)<1.8f && !heroHealth.IsDefeated)heroHealth.Damage(AttackDamage);}
-            if(t>=.92f){state=State.Recovering;stateStarted=Time.time;nextAttack=Time.time+1.5f;}
-            ApplyGravity(Vector3.zero);return;
+            AnimateMountainAttack(t, distance, delta); return;
         }
         if(state==State.Recovering)
         {
@@ -361,14 +357,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         if(distance<1.45f && Mathf.Abs(delta.y)<1.7f && Time.time>=nextAttack)
         {state=State.Windup;stateStarted=Time.time;struck=false;attackSoundPlayed=false;ApplyGravity(Vector3.zero);return;}
         bool moving=distance>1.22f && distance<38f && Time.time>=hitUntil;
-        if (mountainWarrior) { AnimateMountainChase(moving,flat); return; }
-        float gait=moving?Mathf.Sin(Time.time*7f+transform.position.x)*32f:Mathf.Sin(Time.time*1.5f)*3f;
-        leftLeg.localRotation=Quaternion.Euler(gait,0,0);rightLeg.localRotation=Quaternion.Euler(-gait,0,0);
-        leftKnee.localRotation=Quaternion.Euler(Mathf.Max(0f,-gait)*.7f,0,0);rightKnee.localRotation=Quaternion.Euler(Mathf.Max(0f,gait)*.7f,0,0);
-        leftElbow.localRotation=Quaternion.Euler(-12f-Mathf.Max(0f,gait)*.35f,0,0);rightElbow.localRotation=Quaternion.Euler(-12f-Mathf.Max(0f,-gait)*.35f,0,0);
-        leftArm.localRotation=Quaternion.Euler(-gait*.65f,0,12f);rightArm.localRotation=Quaternion.Euler(gait*.65f,0,-12f);
-        torso.localRotation=Quaternion.Euler(3f,Mathf.Sin(Time.time*5f)*3f,0);
-        ApplyGravity(moving?flat.normalized*2.65f:Vector3.zero);
+        AnimateMountainChase(moving,flat);
     }
     // A slow, weighted emergence: hands brace, shoulders lead, knees unfold,
     // and the final head movement finds the player after the body has risen.
@@ -430,7 +419,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
             lastGroundedFoot=foot;nextFootRattle=Time.time+Random.Range(1.4f,2.3f);
             AadthiEncounterAudio.Play(transform.position,AadthiEncounterAudio.Cue.BoneHit,.12f);
         }
-        ApplyGravity(moving?flat.normalized*2.3f:Vector3.zero);
+        ApplyGravity(moving?flat.normalized*(mountainWarrior?2.3f:2.65f):Vector3.zero);
     }
     void ApplyGravity(Vector3 velocity)
     {

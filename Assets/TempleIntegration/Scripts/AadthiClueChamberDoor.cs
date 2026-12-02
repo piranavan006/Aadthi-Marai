@@ -12,7 +12,6 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     {
         if(!barrier || !boards)return false;
         broken=true;barrier.enabled=false;boards.gameObject.SetActive(false);
-        foreach(var clue in doorClues)if(clue)clue.SetActive(false);
         if(entranceDarkness)entranceDarkness.enabled=false;
         return true;
     }
@@ -35,14 +34,16 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     Renderer entranceDarkness;
     AudioSource sounds; AudioClip impact;
     int hits, lastSwing = -1;
-    readonly GameObject[] doorClues=new GameObject[3];
-    readonly bool[] foundClues=new bool[3];
-    // Mount the inscriptions on the outward face of the door, within reach
-    // of the approach, rather than leaving loose markers over the chasm.
-    readonly Vector3[] cluePositions={new Vector3(-113.25f,2.1f,514.1f),new Vector3(-113.25f,2.1f,515.5f),new Vector3(-113.25f,2.1f,516.9f)};
-    static readonly string[] doorClueText={"முதலில் சூரியன்", "அடுத்து நிலவு", "கடைசியில் பாம்பு"};
-    readonly int[] doorOrder={1,2,3};
-    int clueCount,doorStep;float puzzleMessageUntil;string puzzleMessage;bool doorOpening;
+    // The three door wheels each cycle through sun, moon and serpent.
+    readonly Transform[] doorWheels=new Transform[3];
+    readonly GameObject[,] wheelSymbols=new GameObject[3,3];
+    readonly int[] wheelValue={1,2,0};
+    readonly float[] wheelAngle=new float[3];
+    readonly int[] wheelGoal={0,1,2};
+    static readonly string[] wheelNames={"சூரியன்","நிலவு","பாம்பு"};
+    readonly float[] wheelZ={-1.3f,0f,1.3f};
+    bool doorOpening;
+    float puzzleMessageUntil;string puzzleMessage;
     public static bool ContainsPoint(Vector3 p) => p.x>DoorX && p.x<FarX && Mathf.Abs(p.z-DoorZ)<HalfDepth && p.y<7.4f && p.y>-.5f;
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Install()
@@ -157,7 +158,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         Cube("Iron upper brace", boards, new Vector3(-.13f, 2.65f, 0), new Vector3(.09f, .18f, DoorWidth), metal, false);
         barrier = assembly.AddComponent<BoxCollider>();
         barrier.center = new Vector3(0, DoorHeight*.5f, 0); barrier.size = new Vector3(.4f, DoorHeight, DoorWidth);
-        BuildDoorClues();
+        BuildDoorWheels();
         // Mask the entrance only while the breakable door is closed.
         var darkShader = Shader.Find("Universal Render Pipeline/Unlit");
         if (!darkShader) darkShader = Shader.Find("Unlit/Color");
@@ -289,50 +290,110 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         // viewed from the chamber. Once opened, the doorway stays transparent.
         if(entranceDarkness)entranceDarkness.enabled=!IsBroken;
     }
-    void BuildDoorClues()
+    void BuildDoorWheels()
     {
         for(int i=0;i<3;i++)
         {
-            var clue=GameObject.CreatePrimitive(PrimitiveType.Cylinder);clue.name="Entrance clue stone "+(i+1);
-            clue.transform.SetParent(boards,true);clue.transform.position=cluePositions[i];
-            clue.transform.rotation=Quaternion.Euler(0f,0f,90f);
-            clue.transform.localScale=new Vector3(.42f,.025f,.42f);clue.GetComponent<Renderer>().sharedMaterial=architecturalBronze;
-            var c=clue.GetComponent<Collider>();if(c){c.enabled=false;Destroy(c);}doorClues[i]=clue;
+            var pivot=new GameObject("Door symbol wheel "+(i+1));
+            pivot.transform.SetParent(boards,false);
+            pivot.transform.localPosition=new Vector3(-.22f,1.95f,wheelZ[i]);
+            doorWheels[i]=pivot.transform;
+            var disk=GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            disk.name="Carved bronze wheel";disk.transform.SetParent(pivot.transform,false);
+            disk.transform.localRotation=Quaternion.Euler(0,0,90);
+            disk.transform.localScale=new Vector3(.82f,.045f,.82f);
+            disk.GetComponent<Renderer>().sharedMaterial=architecturalBronze;
+            Destroy(disk.GetComponent<Collider>());
+            for(int spoke=0;spoke<8;spoke++)
+            {
+                float a=spoke*Mathf.PI/4f;
+                DoorStroke(pivot.transform,new Vector2(Mathf.Cos(a)*.29f,Mathf.Sin(a)*.29f),
+                    new Vector2(Mathf.Cos(a)*.37f,Mathf.Sin(a)*.37f),metal,.025f);
+            }
+            // Separate face keeps the active emblem upright as the wheel turns.
+            for(int symbol=0;symbol<3;symbol++)
+            {
+                var glyph=new GameObject(wheelNames[symbol]);glyph.transform.SetParent(boards,false);
+                glyph.transform.localPosition=new Vector3(-.33f,1.95f,wheelZ[i]);
+                DrawWheelSymbol(glyph.transform,symbol);
+                glyph.SetActive(symbol==wheelValue[i]);wheelSymbols[i,symbol]=glyph;
+            }
+            // A fixed pointer makes the turning mechanism readable.
+            Cube("Wheel pointer",boards,new Vector3(-.32f,2.43f,wheelZ[i]),new Vector3(.04f,.11f,.07f),architecturalBronze,false);
         }
     }
-    int NearestDoorClue()
+    void DoorStroke(Transform parent,Vector2 a,Vector2 b,Material mat,float width=.035f)
     {
-        int best=-1;float distance=1.5f;
-        for(int i=0;i<3;i++)if(!foundClues[i]){var delta=hero.transform.position-cluePositions[i];delta.y=0f;float d=delta.magnitude;if(d<distance){distance=d;best=i;}}
+        Vector2 d=b-a;var line=Cube("Carved symbol",parent,new Vector3(-.065f,(a.x+b.x)*.5f,(a.y+b.y)*.5f),new Vector3(.025f,d.magnitude,width),mat,false);
+        line.transform.localRotation=Quaternion.Euler(Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg,0,0);
+    }
+    void DrawWheelSymbol(Transform glyph,int symbol)
+    {
+        if(symbol==0)
+        {
+            for(int i=0;i<12;i++)
+            {
+                float a=i*Mathf.PI/6f,b=(i+1)*Mathf.PI/6f;
+                DoorStroke(glyph,new Vector2(Mathf.Cos(a)*.115f,Mathf.Sin(a)*.115f),new Vector2(Mathf.Cos(b)*.115f,Mathf.Sin(b)*.115f),wood,.028f);
+                if(i%2==0)DoorStroke(glyph,new Vector2(Mathf.Cos(a)*.16f,Mathf.Sin(a)*.16f),new Vector2(Mathf.Cos(a)*.23f,Mathf.Sin(a)*.23f),wood,.03f);
+            }
+        }
+        else if(symbol==1)
+        {
+            // Crescent, drawn as two joined curves on the door face.
+            for(int i=0;i<12;i++)
+            {
+                float a=(-90+i*15)*Mathf.Deg2Rad,b=(-90+(i+1)*15)*Mathf.Deg2Rad;
+                DoorStroke(glyph,new Vector2(Mathf.Sin(a)*.21f,Mathf.Cos(a)*-.15f),new Vector2(Mathf.Sin(b)*.21f,Mathf.Cos(b)*-.15f),wood);
+                DoorStroke(glyph,new Vector2(Mathf.Sin(a)*.21f,Mathf.Cos(a)*.05f),new Vector2(Mathf.Sin(b)*.21f,Mathf.Cos(b)*.05f),wood);
+            }
+        }
+        else
+        {
+            for(int i=0;i<12;i++)
+            {
+                float y=-.21f+i*.035f, next=y+.035f;
+                DoorStroke(glyph,new Vector2(y,Mathf.Sin(i*Mathf.PI/3)*.085f),new Vector2(next,Mathf.Sin((i+1)*Mathf.PI/3)*.085f),wood,.04f);
+            }
+        }
+    }
+    int NearestDoorWheel()
+    {
+        int best=-1;float distance=1.7f;
+        for(int i=0;i<3;i++)
+        {
+            Vector3 d=hero.transform.position-new Vector3(DoorX-.22f,hero.transform.position.y,DoorZ+wheelZ[i]);
+            if(d.magnitude<distance){distance=d.magnitude;best=i;}
+        }
         return best;
     }
     void UpdateDoorPuzzle()
     {
+        for(int i=0;i<3;i++)if(doorWheels[i])
+            doorWheels[i].localRotation=Quaternion.RotateTowards(doorWheels[i].localRotation,Quaternion.Euler(wheelAngle[i],0,0),300f*Time.deltaTime);
         if(IsBroken || doorOpening || !hero || hero.IsDead || hero.UiInputBlocked || Time.timeScale<=0f || Cursor.lockState!=CursorLockMode.Locked)return;
+        if(Vector3.Distance(hero.transform.position,new Vector3(DoorX,hero.transform.position.y,DoorZ))>4f)return;
         var keyboard=UnityEngine.InputSystem.Keyboard.current;if(keyboard==null)return;
-        int near=NearestDoorClue();
-        if(near>=0 && keyboard.fKey.wasPressedThisFrame)
-        {
-            foundClues[near]=true;clueCount++;
-            if(doorClues[near])doorClues[near].GetComponent<Renderer>().sharedMaterial=metal;
-            puzzleMessage=doorClueText[near]+"  ("+clueCount+"/3)";puzzleMessageUntil=Time.time+5f;
-            return;
-        }
-        if(clueCount<3 || Vector3.Distance(hero.transform.position,new Vector3(DoorX,hero.transform.position.y,DoorZ))>3f)return;
-        int selected=keyboard.digit1Key.wasPressedThisFrame?1:keyboard.digit2Key.wasPressedThisFrame?2:keyboard.digit3Key.wasPressedThisFrame?3:0;
-        if(selected==0)return;
-        if(selected!=doorOrder[doorStep]){doorStep=0;puzzleMessage="வரிசை தவறு. குறிப்புகளைப் பார்த்து மீண்டும் முயலுங்கள்.";puzzleMessageUntil=Time.time+3f;return;}
-        doorStep++;AadthiEncounterAudio.Play(new Vector3(DoorX,FloorY+1.5f,DoorZ),AadthiEncounterAudio.Cue.StoneTurn,.55f);
-        if(doorStep==3){doorOpening=true;StartCoroutine(OpenPuzzleDoor());}
+        int selected=keyboard.digit1Key.wasPressedThisFrame?0:keyboard.digit2Key.wasPressedThisFrame?1:keyboard.digit3Key.wasPressedThisFrame?2:-1;
+        if(selected<0 && keyboard.fKey.wasPressedThisFrame)selected=NearestDoorWheel();
+        if(selected<0)return;
+        wheelSymbols[selected,wheelValue[selected]].SetActive(false);
+        wheelValue[selected]=(wheelValue[selected]+1)%3;
+        wheelSymbols[selected,wheelValue[selected]].SetActive(true);
+        wheelAngle[selected]+=120f;
+        AadthiEncounterAudio.Play(new Vector3(DoorX,FloorY+1.5f,DoorZ),AadthiEncounterAudio.Cue.StoneTurn,.55f);
+        bool matched=true;for(int i=0;i<3;i++)if(wheelValue[i]!=wheelGoal[i])matched=false;
+        if(matched){doorOpening=true;StartCoroutine(OpenPuzzleDoor());}
     }
     IEnumerator OpenPuzzleDoor()
     {
+        yield return new WaitForSeconds(.45f);
         AadthiEncounterAudio.Play(new Vector3(DoorX,FloorY+1.5f,DoorZ),AadthiEncounterAudio.Cue.GateOpen,.8f);
         Vector3 start=boards.localPosition;float t=0f;
         while(t<2f && boards){t+=Time.deltaTime;boards.localPosition=start+Vector3.up*(DoorHeight*Mathf.SmoothStep(0f,1f,Mathf.Clamp01(t/2f)));yield return null;}
         broken=true;if(barrier)barrier.enabled=false;if(boards)boards.gameObject.SetActive(false);
         if(entranceDarkness)entranceDarkness.enabled=false;
-        puzzleMessage="குறிப்புகள் பொருந்தின. கதவு திறந்தது.";puzzleMessageUntil=Time.time+4f;
+        puzzleMessage="சின்னங்கள் பொருந்தின. கதவு திறந்தது.";puzzleMessageUntil=Time.time+4f;
     }
     void RestoreChamberAtmosphere()
     {
@@ -374,10 +435,12 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         if(!hero || hero.IsDead || hero.UiInputBlocked || AadthiGameSettings.MenuVisible)return;
         if(Time.time<puzzleMessageUntil)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-290,Screen.height-175,580,44),puzzleMessage);
         if(IsBroken)return;Vector3 d=hero.transform.position-new Vector3(DoorX,hero.transform.position.y,DoorZ);
-        if(clueCount==3 && d.magnitude<4f && Time.time>=puzzleMessageUntil)
-            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height-170,660,44),"குறிப்புகள்: முதலில் சூரியன்  •  அடுத்து நிலவு  •  கடைசியில் பாம்பு");
-        if(NearestDoorClue()>=0)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-250,Screen.height-118,500,44),"[F] கதவின் கல் குறிப்பை எடுக்கவும்  ("+clueCount+"/3)");
-        else if(d.magnitude<4f)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height-118,660,50),clueCount<3?"அருகிலுள்ள மூன்று கல் குறிப்புகளைத் தேடுங்கள்  ("+clueCount+"/3)":"வரிசையைத் தேர்ந்தெடுங்கள்: [1] சூரியன்  [2] நிலவு  [3] பாம்பு  ("+doorStep+"/3)");
+        if(d.magnitude<4f && !doorOpening)
+        {
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-360,Screen.height-220,720,44),"பகல் ஒளி  •  இரவு ஒளி  •  ஊர்ந்து செல்லும் உயிர்");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-360,Screen.height-172,720,44),"[1] "+wheelNames[wheelValue[0]]+"   •   [2] "+wheelNames[wheelValue[1]]+"   •   [3] "+wheelNames[wheelValue[2]]);
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-360,Screen.height-118,720,44),"[1] [2] [3] சக்கரத்தைச் சுழற்று   •   அருகில் [F] சுழற்று");
+        }
     }
     void OnDestroy(){if(activeChamber==this)activeChamber=null;RestoreChamberAtmosphere();if(impact&&impact.name=="Ancient door impact")Destroy(impact);if(wood)Destroy(wood);if(metal)Destroy(metal);if(entranceDarkMaterial)Destroy(entranceDarkMaterial);if(chamberStone)Destroy(chamberStone);if(floorStone)Destroy(floorStone);if(architecturalStone)Destroy(architecturalStone);if(architecturalBronze)Destroy(architecturalBronze);}
 }
