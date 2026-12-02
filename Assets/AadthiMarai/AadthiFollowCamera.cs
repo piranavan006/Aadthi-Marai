@@ -63,6 +63,7 @@ public class AadthiFollowCamera : MonoBehaviour
     private Renderer[] hiddenRenderers;
     private bool[] previousForceRenderingOff;
     private bool heroHiddenForCamera;
+    private Camera viewCamera;
     private float chamberAvoidance;
     private float lastChamberViewYaw;
     private bool hasChamberViewYaw;
@@ -74,28 +75,34 @@ public class AadthiFollowCamera : MonoBehaviour
     {
         Vector3 backwards = -(rotation * Vector3.forward);
         float clear = distance;
-        foreach (var hit in Physics.SphereCastAll(focus, collisionRadius, backwards, distance,
+        foreach (var hit in Physics.SphereCastAll(focus, CameraRadius(), backwards, distance,
                                                  obstructionLayers, QueryTriggerInteraction.Ignore))
         {
             if (!hit.transform || hit.transform == target || hit.transform.IsChildOf(target)) continue;
             clear = Mathf.Min(clear, Mathf.Max(.25f, hit.distance - .05f));
         }
-        // Sphere casts do not report geometry if their origin begins inside
-        // an existing mesh. Near the chamber, reject camera endpoints that
-        // are embedded in a pillar or wall and allow the orbit search to find
-        // a clear view. The hero and trigger volumes are never obstructions.
-        Vector3 t=target.position;
-        if(t.x>-117f && t.x<-89f && t.z>503f && t.z<528f)
-        {
-            while(clear>.30f && CameraOverlapsGeometry(focus+backwards*clear))
-                clear-=.15f;
-        }
+        // Sphere casts can miss a collider that already contains the focus.
+        // Reject embedded camera endpoints at every door and wall, not just
+        // inside the clue chamber, before choosing an orbit direction.
+        while(clear>.30f && CameraOverlapsGeometry(focus+backwards*clear))
+            clear-=.15f;
         return Mathf.Max(.25f,clear);
+    }
+
+    float CameraRadius()
+    {
+        if(!viewCamera)viewCamera=GetComponent<Camera>();
+        if(!viewCamera || viewCamera.orthographic)return collisionRadius;
+        float halfHeight=viewCamera.nearClipPlane*Mathf.Tan(viewCamera.fieldOfView*.5f*Mathf.Deg2Rad);
+        float halfWidth=halfHeight*viewCamera.aspect;
+        // Cover the near-plane corners, which otherwise clip through a door
+        // even when the camera's centre is outside its collider.
+        return Mathf.Max(collisionRadius,Mathf.Sqrt(halfHeight*halfHeight+halfWidth*halfWidth));
     }
 
     bool CameraOverlapsGeometry(Vector3 position)
     {
-        foreach(var hit in Physics.OverlapSphere(position,collisionRadius,obstructionLayers,QueryTriggerInteraction.Ignore))
+        foreach(var hit in Physics.OverlapSphere(position,CameraRadius(),obstructionLayers,QueryTriggerInteraction.Ignore))
             if(hit && hit.transform!=target && !hit.transform.IsChildOf(target))return true;
         return false;
     }
@@ -334,10 +341,23 @@ public class AadthiFollowCamera : MonoBehaviour
         else currentDistance=Mathf.SmoothDamp(currentDistance,visibleDistance,ref distanceVelocity,
                                               obstructionReturnTime,Mathf.Infinity,dt);
         if (visibleDistance >= bodyClearance) currentDistance = Mathf.Max(bodyClearance, currentDistance);
+        Vector3 backwards = -(rotation * Vector3.forward);
+        Vector3 destination=smoothedFocus + backwards * currentDistance;
+        if(CameraOverlapsGeometry(destination))
+        {
+            // If the player is pressed into a doorway and every orbit starts
+            // inside geometry, keep the previous clear view for this frame.
+            // This avoids placing the near plane inside a wall (black screen).
+            Vector3 previous=transform.position;
+            if(!CameraOverlapsGeometry(previous) && Vector3.Distance(previous,smoothedFocus)<distance+2f)
+            {
+                Vector3 look=smoothedFocus-previous;
+                if(look.sqrMagnitude>.001f){transform.SetPositionAndRotation(previous,Quaternion.LookRotation(look,Vector3.up));HideHeroForCloseCamera(false);return;}
+            }
+        }
         // If completely enclosed, don't render the inside of the character.
         HideHeroForCloseCamera(!inClueChamber && currentDistance < 1.25f);
-        Vector3 backwards = -(rotation * Vector3.forward);
-        transform.SetPositionAndRotation(smoothedFocus + backwards * currentDistance, rotation);
+        transform.SetPositionAndRotation(destination, rotation);
     }
 
     void ReleaseCursor()

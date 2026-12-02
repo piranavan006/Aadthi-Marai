@@ -155,6 +155,9 @@ public sealed class AadthiTempleRuinAtmosphere : MonoBehaviour
     }
     void Update()
     {
+        // The vision owns its own temporary lighting until it has finished.
+        // Entering the hall during it must not replace that with ruin lighting.
+        if(visionActive)return;
         if(!hero)hero=FindAnyObjectByType<AadthiHeroMovement>();
         Vector3 p=hero?hero.transform.position:Vector3.zero;
         bool inside=hero && p.x>-304f && p.x<-216f && p.z>279f && p.z<390f && p.y<15f;

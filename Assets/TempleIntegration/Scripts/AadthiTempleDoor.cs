@@ -20,6 +20,7 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     float progress;
     bool opening;
     bool wasMoving, lastMovementOpening;
+    AadthiHeroMovement heroMovement;
 
     void Awake()
     {
@@ -29,6 +30,7 @@ public sealed class AadthiTempleDoor : MonoBehaviour
             if (player) hero = player.transform;
         }
         if (!heroController && hero) heroController = hero.GetComponent<CharacterController>();
+        if (hero) heroMovement = hero.GetComponent<AadthiHeroMovement>();
         ApplyPose(0);
         if(name.StartsWith("Southern outer gate") && !GetComponent<AadthiTempleOuterGatePuzzle>())
             gameObject.AddComponent<AadthiTempleOuterGatePuzzle>();
@@ -52,6 +54,17 @@ public sealed class AadthiTempleDoor : MonoBehaviour
     }
 
     public void OpenForMission() { opening = true; }
+
+    void OnGUI()
+    {
+        // The north processional gate uses the existing F interaction; show
+        // its prompt only when the same proximity check allows that action.
+        if (doorLabel != "north processional gate" || !CanInteract() || AadthiGameSettings.MenuVisible ||
+            (heroMovement && (heroMovement.IsDead || heroMovement.UiInputBlocked))) return;
+        float width = Mathf.Min(450f, Screen.width - 20f);
+        string prompt = opening ? "[F] கதவை மூடவும்" : "[F] கதவைத் திறக்கவும்";
+        AadthiTamilGUI.Box(new Rect((Screen.width - width) * .5f, Screen.height - 110f, width, 45f), prompt, 17);
+    }
 
     void Update()
     {

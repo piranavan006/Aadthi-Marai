@@ -20,6 +20,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
     readonly BoxCollider[] guardianColliders = new BoxCollider[2];
     readonly Vector3[] colliderOrigins = new Vector3[2];
     readonly float[] baseGroundHeight = new float[2];
+    readonly System.Collections.Generic.List<Bounds> guardianStairTops = new System.Collections.Generic.List<Bounds>();
     int cluesFound;
     bool[] clueRead = new bool[3];
     bool awakened;
@@ -239,7 +240,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
         }
         if (progress.Current == TempleGuardianProgress.Objective.ReturnToTemple && nearTemple)
         { progress.BeginBattle(); Notify("காவலர்கள் விழித்துவிட்டனர்! பழங்கால வாளைப் பயன்படுத்துங்கள்!", 7); }
-        if (awakened && progress.Current == TempleGuardianProgress.Objective.DefeatGuardians && statues[0] && statues[1]) UpdateBattle();
+        // Guardians defend the entrance as soon as they awaken, even while the
+        // player is still looking for the ancient sword. Their vulnerability
+        // and the quest's victory progression still require that sword.
+        if (awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine &&
+            progress.Current < TempleGuardianProgress.Objective.FindTempleKey && statues[0] && statues[1]) UpdateBattle();
         if (templeKey && !keyTurning && progress.Current==TempleGuardianProgress.Objective.FindTempleKey)
         {
             templeKey.transform.position=lastKeyPosition+Vector3.up*(.08f*Mathf.Sin(Time.time*2.2f));
@@ -457,6 +462,14 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     void AttachGuardianColliders()
     {
+        guardianStairTops.Clear();
+        foreach(var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if(!r || !r.enabled || !r.gameObject.activeInHierarchy)continue;
+            if(r.name!="Great mossy entrance stair" && r.name!="Great wing broad worn entrance stair" && r.name!="Worn entrance stone step" && r.name!="Stair top stone landing")continue;
+            var b=r.bounds;
+            if(Horizontal(b.center,entrance.transform.position)<35f && b.size.y<2f)guardianStairTops.Add(b);
+        }
         var root=GameObject.Find("AADTHI - Temple gateway solid collision");
         if(!root) return;
         foreach(var col in root.GetComponentsInChildren<BoxCollider>())
@@ -481,6 +494,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
             if(hit.collider.name=="Guardian statue" || hit.collider.name=="Guardian broken stone fragment" || hit.collider.transform.IsChildOf(transform) || hit.collider.gameObject==seal) continue;
             if(hit.point.y>height) height=hit.point.y;
         }
+        // Some authored stair treads are visible but have no separate physics
+        // collider. Include their surface when locating a guardian's feet.
+        foreach(var b in guardianStairTops)
+            if(point.x>=b.min.x && point.x<=b.max.x && point.z>=b.min.z && point.z<=b.max.z &&
+               b.max.y<=point.y+.65f && b.max.y>=point.y-2.8f && b.max.y>height)height=b.max.y;
         return !float.IsNegativeInfinity(height);
     }
     void MoveGuardian(int i)
@@ -1134,7 +1152,8 @@ public sealed class TempleGuardianMission : MonoBehaviour
             AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,Screen.height-100,380,42),"F: கோயில் சாவியை எடுக்கவும்");
         if(progress.Current==TempleGuardianProgress.Objective.UnlockTempleDoor && !keyTurning && entrance && entrance.CanInteract())
             AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,Screen.height-100,380,42),"K: கோயில் கதவைத் திறக்கவும்");
-        if(progress.Current==TempleGuardianProgress.Objective.DefeatGuardians)
+        if(awakened && progress.Current >= TempleGuardianProgress.Objective.DiscoverShrine &&
+           progress.Current < TempleGuardianProgress.Objective.FindTempleKey && entrance && Horizontal(hero.transform.position,entrance.transform.position)<25f)
             AadthiTamilGUI.Box(new Rect(Screen.width*.5f-190,100,380,42),"காவலர்கள்     "+health[0]+" / "+GuardianMaxHealth+"     |     "+health[1]+" / "+GuardianMaxHealth);
     }
 }
@@ -1148,6 +1167,9 @@ public sealed class TemplePastVision : MonoBehaviour
     Material fabric,gold;AudioClip rustle;AudioSource sound;float began,lookYaw,lookPitch;
     Vector3 playerStart;Transform head;Renderer[] heroRenderers;bool[] rendererWasEnabled;bool movementRestored;
     CursorLockMode originalCursorLock;bool originalCursorVisible;
+    readonly System.Collections.Generic.List<Transform> memoryBanners=new System.Collections.Generic.List<Transform>();
+    readonly System.Collections.Generic.List<Light> memoryLights=new System.Collections.Generic.List<Light>();
+    bool savedFog;Color savedFogColor;float savedFogDensity;FogMode savedFogMode;
     public static void Begin(AadthiHeroMovement player,Transform entrance)
     {
         if(!player || !entrance || !Camera.main)return;
@@ -1166,10 +1188,16 @@ public sealed class TemplePastVision : MonoBehaviour
         if(hero.animator && hero.animator.isHuman)head=hero.animator.GetBoneTransform(HumanBodyBones.Head);
         lookYaw=entrance.eulerAngles.y;lookPitch=0f;
         ambientMode=RenderSettings.ambientMode;ambient=RenderSettings.ambientLight;sky=RenderSettings.ambientSkyColor;equator=RenderSettings.ambientEquatorColor;ground=RenderSettings.ambientGroundColor;ambientIntensity=RenderSettings.ambientIntensity;
+        savedFog=RenderSettings.fog;savedFogColor=RenderSettings.fogColor;savedFogDensity=RenderSettings.fogDensity;savedFogMode=RenderSettings.fogMode;
         if(atmosphere)atmosphere.SetPastVision(true);
-        RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;RenderSettings.ambientLight=new Color(.68f,.56f,.41f);RenderSettings.ambientIntensity=1f;
+        RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;RenderSettings.ambientLight=new Color(.9f,.78f,.60f);RenderSettings.ambientIntensity=1f;
+        RenderSettings.fog=true;RenderSettings.fogMode=FogMode.Exponential;RenderSettings.fogColor=new Color(.43f,.37f,.29f);RenderSettings.fogDensity=.006f;
         view.transform.position=EyePosition();view.transform.rotation=Quaternion.Euler(lookPitch,lookYaw,0f);
-        BuildCeremonialDetails();PlayRustle();began=Time.unscaledTime;started=true;
+        BuildCeremonialDetails();
+        var fill=new GameObject("Soft vision fill");fill.transform.SetParent(view.transform,false);fill.transform.localPosition=Vector3.forward*.5f;
+        var fillLight=fill.AddComponent<Light>();fillLight.type=LightType.Point;fillLight.color=new Color(1f,.78f,.52f);fillLight.range=17f;fillLight.intensity=1.1f;fillLight.shadows=LightShadows.None;
+        fill.transform.SetParent(transform,true);
+        PlayRustle();began=Time.unscaledTime;started=true;
     }
     void BuildCeremonialDetails()
     {
@@ -1181,10 +1209,11 @@ public sealed class TemplePastVision : MonoBehaviour
         {
             var banner=GameObject.CreatePrimitive(PrimitiveType.Cube);banner.name="Ancient ceremonial banner";banner.transform.SetParent(transform,false);
             banner.transform.position=new Vector3(-260f+side*6.3f,8.6f,295f+row*13f);banner.transform.localScale=new Vector3(1.25f,3.3f,.08f);
+            memoryBanners.Add(banner.transform);
             var collider=banner.GetComponent<Collider>();if(collider)collider.enabled=false;banner.GetComponent<Renderer>().sharedMaterial=fabric;
             var trim=GameObject.CreatePrimitive(PrimitiveType.Cube);trim.name="Banner gold trim";trim.transform.SetParent(banner.transform,false);trim.transform.localPosition=new Vector3(0,-.45f,-.55f);trim.transform.localScale=new Vector3(.94f,.025f,.25f);
             var trimCollider=trim.GetComponent<Collider>();if(trimCollider)trimCollider.enabled=false;trim.GetComponent<Renderer>().sharedMaterial=gold;
-            if(row<2){var lamp=new GameObject("Memory of temple lamplight");lamp.transform.SetParent(transform,false);lamp.transform.position=new Vector3(-260f+side*5f,5.2f,295f+row*13f);var light=lamp.AddComponent<Light>();light.type=LightType.Point;light.color=new Color(1f,.57f,.23f);light.range=11f;light.intensity=2.5f;light.shadows=LightShadows.None;}
+            if(row<2){var lamp=new GameObject("Memory of temple lamplight");lamp.transform.SetParent(transform,false);lamp.transform.position=new Vector3(-260f+side*5f,5.2f,295f+row*13f);var light=lamp.AddComponent<Light>();light.type=LightType.Point;light.color=new Color(1f,.68f,.36f);light.range=13f;light.intensity=2.1f;light.shadows=LightShadows.None;memoryLights.Add(light);}
         }
     }
     void PlayRustle()
@@ -1209,6 +1238,8 @@ public sealed class TemplePastVision : MonoBehaviour
     {
         if(!started)return;if(!hero || hero.IsDead){Destroy(gameObject);return;}
         float t=Time.unscaledTime-began;if(t>=Duration){Destroy(gameObject);return;}
+        for(int i=0;i<memoryBanners.Count;i++)if(memoryBanners[i])memoryBanners[i].localRotation=Quaternion.Euler(Mathf.Sin(t*.9f+i*.8f)*2.5f,0f,Mathf.Sin(t*1.2f+i)*1.5f);
+        for(int i=0;i<memoryLights.Count;i++)if(memoryLights[i])memoryLights[i].intensity=1.9f+Mathf.PerlinNoise(t*2.2f,i*2f)*.4f;
         if(!movementRestored && t>=MovementLockSeconds)
         {
             movementRestored=true;hero.UiInputBlocked=heroWasBlocked;
@@ -1224,11 +1255,12 @@ public sealed class TemplePastVision : MonoBehaviour
             view.transform.position=EyePosition()+Vector3.up*breathing;
             float memorySway=movementRestored?0f:Mathf.Sin(t*.55f)*1.5f;
             view.transform.rotation=Quaternion.Euler(lookPitch,lookYaw+memorySway,0f);
+            var fill=transform.Find("Soft vision fill");if(fill)fill.position=view.transform.position+view.transform.forward*.5f;
         }
     }
     void OnGUI()
     {
-        if(!started)return;float t=Time.unscaledTime-began;float fade=Mathf.Max(1f-Mathf.Clamp01(t/.5f),Mathf.Clamp01((t-(Duration-.65f))/.65f));
+        if(!started)return;float t=Time.unscaledTime-began;float fade=.22f*Mathf.Max(1f-Mathf.Clamp01(t/.5f),Mathf.Clamp01((t-(Duration-.65f))/.65f));
         var old=GUI.color;GUI.depth=-500;GUI.color=new Color(.03f,.025f,.018f,.88f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);GUI.DrawTexture(new Rect(0,Screen.height*.925f,Screen.width,Screen.height*.075f),Texture2D.whiteTexture);
         GUI.color=new Color(.72f,.48f,.22f,.10f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
         GUI.color=new Color(.02f,.015f,.01f,fade);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);GUI.color=old;
@@ -1238,6 +1270,7 @@ public sealed class TemplePastVision : MonoBehaviour
         if(!started)return;
         if(atmosphere)atmosphere.SetPastVision(false);
         RenderSettings.ambientMode=ambientMode;RenderSettings.ambientLight=ambient;RenderSettings.ambientSkyColor=sky;RenderSettings.ambientEquatorColor=equator;RenderSettings.ambientGroundColor=ground;RenderSettings.ambientIntensity=ambientIntensity;
+        RenderSettings.fog=savedFog;RenderSettings.fogColor=savedFogColor;RenderSettings.fogDensity=savedFogDensity;RenderSettings.fogMode=savedFogMode;
         if(heroRenderers!=null)for(int i=0;i<heroRenderers.Length;i++)if(heroRenderers[i])heroRenderers[i].enabled=rendererWasEnabled[i];
         if(view){view.transform.position=cameraPosition+(hero?hero.transform.position-playerStart:Vector3.zero);view.transform.rotation=cameraRotation;}
         if(hero && !hero.IsDead && !movementRestored)hero.UiInputBlocked=heroWasBlocked;

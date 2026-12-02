@@ -257,7 +257,8 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
         if(flat.sqrMagnitude>.00001f)visual.rotation=Quaternion.AngleAxis(flat.magnitude/radius*Mathf.Rad2Deg,Vector3.Cross(Vector3.up,flat.normalized))*visual.rotation;
         Vector3 next=groundPoint+Vector3.up*ContactOffset(groundNormal);
         transform.position=next;
-        if(isFinal && Time.time>=nextChip)
+        // Every boulder sheds the same small bouncing stones as the final one.
+        if(Time.time>=nextChip)
         {
             nextChip=Time.time+Random.Range(.40f,.65f);
             SpawnChips(flat);
@@ -280,14 +281,17 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
         for(int i=0;i<3;i++)
         {
             var chip=GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            chip.name="Stone chips from largest boulder";
+            chip.name="Stone chips from rolling boulder";
             var collider=chip.GetComponent<Collider>();if(collider)Destroy(collider);
-            chip.GetComponent<Renderer>().sharedMaterial=stone;
+            // Chips can outlive their parent boulder. Give each one its own
+            // material so it stays visible when the boulder is destroyed.
+            var chipMaterial=stone?new Material(stone):null;
+            if(chipMaterial)chip.GetComponent<Renderer>().sharedMaterial=chipMaterial;
             float size=Random.Range(.12f,.31f);chip.transform.localScale=new Vector3(size,size*Random.Range(.65f,1f),size*Random.Range(.65f,1.3f));
             var radial=Random.onUnitSphere;radial.y=Mathf.Abs(radial.y)*.65f;
             chip.transform.position=transform.position+radial*(radius*.88f);
             var debris=chip.AddComponent<AadthiBoulderChip>();
-            debris.Launch(radial*Random.Range(1.4f,2.8f)-direction*Random.Range(.5f,1.5f)+Vector3.up*.8f,ground);
+            debris.Launch(radial*Random.Range(1.4f,2.8f)-direction*Random.Range(.5f,1.5f)+Vector3.up*.8f,ground,chipMaterial);
         }
     }
     void OnDestroy(){if(mesh)Destroy(mesh);if(stone)Destroy(stone);if(rumble)Destroy(rumble);if(dustMaterial)Destroy(dustMaterial);if(dustTexture)Destroy(dustTexture);}
@@ -296,8 +300,8 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
 // Short-lived cosmetic fragments do not interfere with the player's collisions.
 public sealed class AadthiBoulderChip : MonoBehaviour
 {
-    Vector3 velocity;Collider ground;
-    public void Launch(Vector3 initial,Collider terrain){velocity=initial;ground=terrain;Destroy(gameObject,1.8f);}
+    Vector3 velocity;Collider ground;Material ownedMaterial;
+    public void Launch(Vector3 initial,Collider terrain,Material material){velocity=initial;ground=terrain;ownedMaterial=material;Destroy(gameObject,1.8f);}
     void Update()
     {
         float dt=Time.deltaTime;velocity+=Vector3.down*9.81f*dt;
@@ -306,6 +310,7 @@ public sealed class AadthiBoulderChip : MonoBehaviour
         {next.y=h.point.y+.08f;velocity.y=Mathf.Abs(velocity.y)*.3f;velocity.x*=.65f;velocity.z*=.65f;}
         transform.position=next;transform.Rotate(new Vector3(140f,220f,100f)*dt,Space.Self);
     }
+    void OnDestroy(){if(ownedMaterial)Destroy(ownedMaterial);}
 }
 
 [DefaultExecutionOrder(10000)]

@@ -331,6 +331,11 @@ public sealed class AadthiTempleChasm : MonoBehaviour
             if (n != "Black marked route continuous worn paving" && n != "Connecting stone processional causeway" && n != "Annex processional flagstone") continue;
             var b = r.bounds; var p = b.center;
             if (!OverOpening(p) || b.min.y > 4f || b.min.y < -.5f) continue;
+            // Some visible route meshes were authored without a collider. Give
+            // those exact meshes a walkable surface, without filling the gaps.
+            var filter=r.GetComponent<MeshFilter>();
+            if(filter && filter.sharedMesh && filter.sharedMesh.isReadable && !r.GetComponent<Collider>())
+            { var surface=r.gameObject.AddComponent<MeshCollider>();surface.sharedMesh=filter.sharedMesh; }
             var key = new Vector2Int(Mathf.RoundToInt(p.x / 5f), Mathf.RoundToInt(p.z / 5f));
             if (!occupied.Add(key)) continue;
             float baseY = Bottom + 2f, top = b.min.y;
@@ -349,7 +354,7 @@ public sealed class AadthiTempleChasm : MonoBehaviour
             if (!occupied.Add(key)) continue;
             float baseY = Bottom + 2f, top = p.y - .05f;
             Box("Rock island beneath tree", new Vector3(p.x, (top + baseY) * .5f, p.z), new Vector3(4.2f, top - baseY, 4.2f), rock, Quaternion.Euler(0, 19f, 0));
-            Box("Tree root shelf", new Vector3(p.x, top - .18f, p.z), new Vector3(5.5f, .35f, 5.2f), rock, Quaternion.Euler(0, 19f, 0));
+            Box("Tree root shelf", new Vector3(p.x, top - .18f, p.z), new Vector3(5.5f, .35f, 5.2f), rock, Quaternion.Euler(0, 19f, 0), true);
         }
     }
 
@@ -371,11 +376,11 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         }
     }
 
-    void Box(string label,Vector3 position,Vector3 size,Material material,Quaternion rotation)
+    void Box(string label,Vector3 position,Vector3 size,Material material,Quaternion rotation,bool solid=false)
     {
         var go=GameObject.CreatePrimitive(PrimitiveType.Cube);go.name=label;go.transform.SetParent(transform,false);
         go.transform.SetPositionAndRotation(position,rotation);go.transform.localScale=size;
-        var collider=go.GetComponent<Collider>();if(collider)Destroy(collider);
+        var collider=go.GetComponent<Collider>();if(collider && !solid)Destroy(collider);
         var renderer=go.GetComponent<Renderer>();renderer.sharedMaterial=material;renderer.shadowCastingMode=ShadowCastingMode.Off;
     }
 }

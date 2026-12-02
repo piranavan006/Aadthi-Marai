@@ -12,6 +12,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     {
         if(!barrier || !boards)return false;
         broken=true;barrier.enabled=false;boards.gameObject.SetActive(false);
+        foreach(var clue in doorClues)if(clue)clue.SetActive(false);
         if(entranceDarkness)entranceDarkness.enabled=false;
         return true;
     }
@@ -34,6 +35,14 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     Renderer entranceDarkness;
     AudioSource sounds; AudioClip impact;
     int hits, lastSwing = -1;
+    readonly GameObject[] doorClues=new GameObject[3];
+    readonly bool[] foundClues=new bool[3];
+    // Mount the inscriptions on the outward face of the door, within reach
+    // of the approach, rather than leaving loose markers over the chasm.
+    readonly Vector3[] cluePositions={new Vector3(-113.25f,2.1f,514.1f),new Vector3(-113.25f,2.1f,515.5f),new Vector3(-113.25f,2.1f,516.9f)};
+    static readonly string[] doorClueText={"முதலில் சூரியன்", "அடுத்து நிலவு", "கடைசியில் பாம்பு"};
+    readonly int[] doorOrder={1,2,3};
+    int clueCount,doorStep;float puzzleMessageUntil;string puzzleMessage;bool doorOpening;
     public static bool ContainsPoint(Vector3 p) => p.x>DoorX && p.x<FarX && Mathf.Abs(p.z-DoorZ)<HalfDepth && p.y<7.4f && p.y>-.5f;
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Install()
@@ -148,6 +157,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         Cube("Iron upper brace", boards, new Vector3(-.13f, 2.65f, 0), new Vector3(.09f, .18f, DoorWidth), metal, false);
         barrier = assembly.AddComponent<BoxCollider>();
         barrier.center = new Vector3(0, DoorHeight*.5f, 0); barrier.size = new Vector3(.4f, DoorHeight, DoorWidth);
+        BuildDoorClues();
         // Mask the entrance only while the breakable door is closed.
         var darkShader = Shader.Find("Universal Render Pipeline/Unlit");
         if (!darkShader) darkShader = Shader.Find("Unlit/Color");
@@ -274,16 +284,55 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         if(chamberStone && chamberStone.HasProperty("_EmissionColor"))chamberStone.SetColor("_EmissionColor",lit?new Color(.12f,.085f,.05f):new Color(.045f,.035f,.025f));
         if(floorStone && floorStone.HasProperty("_EmissionColor"))floorStone.SetColor("_EmissionColor",lit?new Color(.27f,.20f,.13f):new Color(.10f,.075f,.05f));
         foreach(var light in roomLights)if(light)light.intensity=Mathf.MoveTowards(light.intensity,lit?1.5f:.65f,Time.deltaTime*1.8f);
-        if (!IsBroken && combat && combat.IsAttacking && combat.Progress>=.49f && combat.Swings!=lastSwing)
-        {
-            lastSwing=combat.Swings;
-            Vector3 nearest=barrier.ClosestPoint(hero.transform.position+Vector3.up*1f);
-            Vector3 delta=nearest-(hero.transform.position+Vector3.up*1f); delta.y=0;
-            if(delta.magnitude<=combat.reach+.15f && Vector3.Dot(hero.transform.forward,delta.normalized)>.5f) Hit();
-        }
+        UpdateDoorPuzzle();
         // Never dim global scene lighting: the exterior must stay visible when
         // viewed from the chamber. Once opened, the doorway stays transparent.
         if(entranceDarkness)entranceDarkness.enabled=!IsBroken;
+    }
+    void BuildDoorClues()
+    {
+        for(int i=0;i<3;i++)
+        {
+            var clue=GameObject.CreatePrimitive(PrimitiveType.Cylinder);clue.name="Entrance clue stone "+(i+1);
+            clue.transform.SetParent(boards,true);clue.transform.position=cluePositions[i];
+            clue.transform.rotation=Quaternion.Euler(0f,0f,90f);
+            clue.transform.localScale=new Vector3(.42f,.025f,.42f);clue.GetComponent<Renderer>().sharedMaterial=architecturalBronze;
+            var c=clue.GetComponent<Collider>();if(c){c.enabled=false;Destroy(c);}doorClues[i]=clue;
+        }
+    }
+    int NearestDoorClue()
+    {
+        int best=-1;float distance=1.5f;
+        for(int i=0;i<3;i++)if(!foundClues[i]){var delta=hero.transform.position-cluePositions[i];delta.y=0f;float d=delta.magnitude;if(d<distance){distance=d;best=i;}}
+        return best;
+    }
+    void UpdateDoorPuzzle()
+    {
+        if(IsBroken || doorOpening || !hero || hero.IsDead || hero.UiInputBlocked || Time.timeScale<=0f || Cursor.lockState!=CursorLockMode.Locked)return;
+        var keyboard=UnityEngine.InputSystem.Keyboard.current;if(keyboard==null)return;
+        int near=NearestDoorClue();
+        if(near>=0 && keyboard.fKey.wasPressedThisFrame)
+        {
+            foundClues[near]=true;clueCount++;
+            if(doorClues[near])doorClues[near].GetComponent<Renderer>().sharedMaterial=metal;
+            puzzleMessage=doorClueText[near]+"  ("+clueCount+"/3)";puzzleMessageUntil=Time.time+5f;
+            return;
+        }
+        if(clueCount<3 || Vector3.Distance(hero.transform.position,new Vector3(DoorX,hero.transform.position.y,DoorZ))>3f)return;
+        int selected=keyboard.digit1Key.wasPressedThisFrame?1:keyboard.digit2Key.wasPressedThisFrame?2:keyboard.digit3Key.wasPressedThisFrame?3:0;
+        if(selected==0)return;
+        if(selected!=doorOrder[doorStep]){doorStep=0;puzzleMessage="வரிசை தவறு. குறிப்புகளைப் பார்த்து மீண்டும் முயலுங்கள்.";puzzleMessageUntil=Time.time+3f;return;}
+        doorStep++;AadthiEncounterAudio.Play(new Vector3(DoorX,FloorY+1.5f,DoorZ),AadthiEncounterAudio.Cue.StoneTurn,.55f);
+        if(doorStep==3){doorOpening=true;StartCoroutine(OpenPuzzleDoor());}
+    }
+    IEnumerator OpenPuzzleDoor()
+    {
+        AadthiEncounterAudio.Play(new Vector3(DoorX,FloorY+1.5f,DoorZ),AadthiEncounterAudio.Cue.GateOpen,.8f);
+        Vector3 start=boards.localPosition;float t=0f;
+        while(t<2f && boards){t+=Time.deltaTime;boards.localPosition=start+Vector3.up*(DoorHeight*Mathf.SmoothStep(0f,1f,Mathf.Clamp01(t/2f)));yield return null;}
+        broken=true;if(barrier)barrier.enabled=false;if(boards)boards.gameObject.SetActive(false);
+        if(entranceDarkness)entranceDarkness.enabled=false;
+        puzzleMessage="குறிப்புகள் பொருந்தின. கதவு திறந்தது.";puzzleMessageUntil=Time.time+4f;
     }
     void RestoreChamberAtmosphere()
     {
@@ -322,8 +371,13 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
     }
     void OnGUI()
     {
-        if(IsBroken || !hero)return;Vector3 d=hero.transform.position-new Vector3(DoorX,hero.transform.position.y,DoorZ);
-        if(d.magnitude<4f)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-250,Screen.height-118,500,44),"வாளை எடுத்து கதவைத் தாக்கி உடைக்கவும்  ("+hits+"/"+HitsNeeded+")");
+        if(!hero || hero.IsDead || hero.UiInputBlocked || AadthiGameSettings.MenuVisible)return;
+        if(Time.time<puzzleMessageUntil)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-290,Screen.height-175,580,44),puzzleMessage);
+        if(IsBroken)return;Vector3 d=hero.transform.position-new Vector3(DoorX,hero.transform.position.y,DoorZ);
+        if(clueCount==3 && d.magnitude<4f && Time.time>=puzzleMessageUntil)
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height-170,660,44),"குறிப்புகள்: முதலில் சூரியன்  •  அடுத்து நிலவு  •  கடைசியில் பாம்பு");
+        if(NearestDoorClue()>=0)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-250,Screen.height-118,500,44),"[F] கதவின் கல் குறிப்பை எடுக்கவும்  ("+clueCount+"/3)");
+        else if(d.magnitude<4f)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height-118,660,50),clueCount<3?"அருகிலுள்ள மூன்று கல் குறிப்புகளைத் தேடுங்கள்  ("+clueCount+"/3)":"வரிசையைத் தேர்ந்தெடுங்கள்: [1] சூரியன்  [2] நிலவு  [3] பாம்பு  ("+doorStep+"/3)");
     }
     void OnDestroy(){if(activeChamber==this)activeChamber=null;RestoreChamberAtmosphere();if(impact&&impact.name=="Ancient door impact")Destroy(impact);if(wood)Destroy(wood);if(metal)Destroy(metal);if(entranceDarkMaterial)Destroy(entranceDarkMaterial);if(chamberStone)Destroy(chamberStone);if(floorStone)Destroy(floorStone);if(architecturalStone)Destroy(architecturalStone);if(architecturalBronze)Destroy(architecturalBronze);}
 }
