@@ -1,0 +1,268 @@
+// Input System only: refreshed after katana pickup fix.
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+[DefaultExecutionOrder(200)]
+[RequireComponent(typeof(CharacterController))]
+public class AadthiHeroMovement : MonoBehaviour
+{
+    public Animator animator;
+    public Transform view;
+    public AnimationClip katanaDrawClip;
+    public AnimationClip katanaSheatheClip;
+
+
+    private Quaternion heldSwordOffset;
+    private bool heldGripCalibrated;
+    private Quaternion drawSwordHandOffset;
+    public float walkSpeed = 1.15f;
+    public float runSpeed = 2.85f;
+    private CharacterController motor;
+    private float verticalSpeed;
+    private Vector3 planarVelocity;
+    private Vector3 velocityChange;
+    private float slideTimer;
+    private Vector3 slideDirection;
+    private float defaultHeight;
+    private Vector3 defaultCenter;
+    private bool swordDrawn;
+    private bool swordBusy;
+    private Transform ikTarget;
+    private float ikWeight;
+    void Awake() { motor = GetComponent<CharacterController>(); defaultHeight = motor.height; defaultCenter = motor.center; }
+    void Update()
+    {
+        Vector2 input = Vector2.zero;
+        bool running = false;
+        bool slidePressed = false;
+        bool drawPressed = false;
+#if ENABLE_INPUT_SYSTEM
+        var keyboard = Keyboard.current;
+        if (keyboard != null)
+        {
+            input.x = (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed ? 1 : 0);
+            input.y = (keyboard.wKey.isPressed || keyboard.upArrowKey.isPressed ? 1 : 0) - (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed ? 1 : 0);
+            running = keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed;
+            slidePressed = keyboard.leftCtrlKey.wasPressedThisFrame || keyboard.rightCtrlKey.wasPressedThisFrame;
+            drawPressed = keyboard.eKey.wasPressedThisFrame;
+        }
+#elif ENABLE_LEGACY_INPUT_MANAGER
+        input = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
+        running = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+#endif
+        Vector3 forward = view ? Vector3.ProjectOnPlane(view.forward, Vector3.up).normalized : Vector3.forward;
+        Vector3 right = Vector3.Cross(Vector3.up, forward);
+        Vector3 direction = Vector3.ClampMagnitude(forward * input.y + right * input.x, 1);
+        if (swordBusy) { direction = Vector3.zero; running = false; slidePressed = false; }
+        if (slidePressed && running && direction.sqrMagnitude > .2f && slideTimer <= 0f)
+        {
+            slideTimer = .62f;
+            slideDirection = direction.normalized;
+        }
+        bool sliding = slideTimer > 0f;
+        if (sliding) slideTimer -= Time.deltaTime;
+        if (drawPressed && !swordBusy && !sliding) StartCoroutine(DrawOrSheatheKatana());
+        Vector3 targetVelocity = direction * (running ? runSpeed : walkSpeed);
+        if (sliding) targetVelocity = slideDirection * Mathf.Lerp(4.2f, 1.4f, 1f - Mathf.Clamp01(slideTimer / .62f));
+        planarVelocity = Vector3.SmoothDamp(planarVelocity, targetVelocity, ref velocityChange, .14f);
+        if (planarVelocity.sqrMagnitude > .004f)
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(planarVelocity), 540 * Time.deltaTime);
+        verticalSpeed = motor.isGrounded && verticalSpeed < 0 ? -2 : verticalSpeed + Physics.gravity.y * Time.deltaTime;
+        motor.Move((planarVelocity + Vector3.up * verticalSpeed) * Time.deltaTime);
+        motor.height = sliding ? defaultHeight * .62f : defaultHeight;
+        motor.center = sliding ? defaultCenter + Vector3.down * defaultHeight * .19f : defaultCenter;
+        float speed = planarVelocity.magnitude;
+        float blend = speed <= walkSpeed ? speed / walkSpeed : 1 + (speed - walkSpeed) / Mathf.Max(.01f, runSpeed - walkSpeed);
+        if (animator) animator.SetFloat("Speed", Mathf.Clamp(blend, 0, 2), .055f, Time.deltaTime);
+        if (animator) animator.SetBool("Sliding", sliding);
+    }
+
+    private AadthiKatanaReach reachMotion;
+    private Transform swordGrip;
+
+    private Transform katana;
+    private Transform katanaMount;
+    private Transform swordHand;
+    private Transform katanaCarryRoot;
+    private Vector3 stowedPosition;
+    private Quaternion stowedRotation;
+    private Vector3 stowedScale;
+
+
+    private Transform FindPart(string partName)
+    {
+        foreach (var part in GetComponentsInChildren<Transform>(true))
+            if (part.name == partName) return part;
+        return null;
+    }
+
+    private bool PrepareKatana()
+    {
+        if (katana && katanaMount && swordHand && swordHand.gameObject.activeInHierarchy) return true;
+        katana = FindPart("Drawn Katana");
+        katanaMount = FindPart("Visible Katana");
+        // Use the Animator's mapped hand, not another active imported wrist.
+        swordHand = animator && animator.isHuman
+            ? animator.GetBoneTransform(HumanBodyBones.RightHand) : null;
+        if (!katana || !katanaMount || !swordHand) return false;
+        stowedPosition = katana.localPosition;
+        stowedRotation = katana.localRotation;
+        stowedScale = katana.localScale;
+
+        return true;
+    }
+
+    private void ShowStoredHandle(bool visible)
+    {
+        foreach (Transform part in katanaMount)
+            if (part.name == "Katana Handle" || part.name == "Katana Guard")
+                foreach (var renderer in part.GetComponents<Renderer>()) renderer.enabled = visible;
+    }
+
+    private void AlignSwordGrip(Quaternion rotation)
+    {
+        if (!swordGrip)
+            foreach (var part in katana.GetComponentsInChildren<Transform>(true))
+                if (part.name == "Katana Grip") { swordGrip = part; break; }
+        Vector3 palm = reachMotion ? reachMotion.GripCenter : swordHand.position;
+        katana.rotation = rotation;
+        // Align the visible handle itself, including its real scale and offset.
+        if (swordGrip) katana.position += palm - swordGrip.position;
+        else katana.position = palm + rotation * new Vector3(0,.10f,0);
+    }
+
+    private void AttachKatanaToHand()
+    {
+        // Animated bones can carry non-uniform scale. Rotating a child under
+        // that hierarchy shears/stretches the blade; dividing lossyScale does
+        // not undo that matrix. Keep visuals under a unit-scale world root
+        // and copy only the hand's position/rotation through AlignSwordGrip.
+        Vector3 worldScale = katana.lossyScale;
+        if (!katanaCarryRoot)
+        {
+            var carry = new GameObject("Katana Carry (scale isolated)");
+            carry.hideFlags = HideFlags.DontSave;
+            katanaCarryRoot = carry.transform;
+        }
+        katanaCarryRoot.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        katanaCarryRoot.localScale = Vector3.one;
+        katana.SetParent(katanaCarryRoot, false);
+        katana.localScale = worldScale;
+        katana.gameObject.SetActive(true);
+        heldGripCalibrated = false;
+        AlignSwordGrip(reachMotion ? reachMotion.SwordRotation : swordHand.rotation);
+        foreach (var renderer in katana.GetComponentsInChildren<Renderer>(true)) renderer.enabled = true;
+        ShowStoredHandle(false);
+    }
+    void OnDestroy()
+    {
+        if (katanaCarryRoot) Destroy(katanaCarryRoot.gameObject);
+    }
+    private void StoreKatana()
+    {
+        heldGripCalibrated = false;
+        katana.SetParent(katanaMount, false);
+        katana.localPosition = stowedPosition;
+        katana.localRotation = stowedRotation;
+        katana.localScale = stowedScale;
+        foreach (var renderer in katana.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
+        ShowStoredHandle(true);
+    }
+
+    private System.Collections.IEnumerator DrawOrSheatheKatana()
+    {
+        if(!PrepareKatana() || !animator) yield break;
+        int layer=animator.GetLayerIndex("Katana Authored");
+        if(layer>=0)
+        {
+            animator.SetLayerWeight(layer,0);
+            animator.Play("Katana Authored.Rest",layer,0);
+        }
+        if(!reachMotion) reachMotion=animator.GetComponent<AadthiKatanaReach>();
+        if(!reachMotion) reachMotion=animator.gameObject.AddComponent<AadthiKatanaReach>();
+        if(!reachMotion.Begin(animator,swordHand,katanaMount,stowedPosition,stowedRotation)) yield break;
+        swordBusy=true;
+        bool sheathing=swordDrawn;
+        bool transferred=false;
+        const float duration=2.4f;
+        float elapsed=0;
+        try
+        {
+            while(elapsed<duration)
+            {
+                float progress=Mathf.Clamp01(elapsed/duration);
+                float posePhase=sheathing ? 1-progress : progress;
+                reachMotion.SetPhase(posePhase);
+                // Transfer only while the palm is at the handle. The following
+                // LateUpdate poses the arm before positioning the sword.
+                bool contact=sheathing ? posePhase<=AadthiKatanaReach.GripPhase : posePhase>=AadthiKatanaReach.GripPhase;
+                if(!transferred && contact)
+                {
+                    if(sheathing) StoreKatana();
+                    else AttachKatanaToHand();
+                    transferred=true;
+                }
+                yield return null;
+                elapsed+=Time.deltaTime;
+            }
+            swordDrawn=!sheathing;
+            heldGripCalibrated=false;
+        }
+        finally
+        {
+            reachMotion.End();
+            swordBusy=false;
+        }
+    }
+    void LateUpdate()
+    {
+        if(swordBusy && reachMotion) reachMotion.EvaluatePose();
+        if ((!swordBusy && !swordDrawn) || !reachMotion || !katana || !swordHand || (!katanaCarryRoot || katana.parent != katanaCarryRoot)) return;
+        Quaternion rotation;
+        if (swordBusy)
+        {
+            rotation = reachMotion.SwordRotation;
+            heldGripCalibrated = false;
+        }
+        else
+        {
+            // Establish the carry angle once, then keep the sword rigid in the
+            // palm. Rebuilding a world-down rotation every frame makes the
+            // blade look like a pendulum disconnected from the running wrist.
+            if (!heldGripCalibrated)
+            {
+                heldSwordOffset = Quaternion.Inverse(swordHand.rotation)
+                    * reachMotion.GetHeldSwordRotation(katana.rotation);
+                heldGripCalibrated = true;
+            }
+            rotation = swordHand.rotation * heldSwordOffset;
+        }
+        AlignSwordGrip(rotation);
+    }
+    void OnAnimatorIK(int layerIndex)
+    {
+        if (!animator || !ikTarget || ikWeight <= 0f) return;
+        animator.SetIKPositionWeight(AvatarIKGoal.RightHand, ikWeight);
+        animator.SetIKRotationWeight(AvatarIKGoal.RightHand, ikWeight);
+        animator.SetIKPosition(AvatarIKGoal.RightHand, ikTarget.position);
+        animator.SetIKRotation(AvatarIKGoal.RightHand, ikTarget.rotation);
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
