@@ -43,6 +43,8 @@ public sealed class TempleGuardianMission : MonoBehaviour
     const float GuardianMaxHealth = 220f;
     readonly float[] health = { GuardianMaxHealth, GuardianMaxHealth };
     readonly float[] nextAttack = { 0f, 0f };
+    readonly int[] guardianHitVersion = new int[2];
+    readonly Vector3[] guardianRestScale = new Vector3[2];
     AadthiHeroMovement hero;
     JungleHealth heroHealth;
     AadthiTempleDoor entrance, approach;
@@ -146,7 +148,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         { Debug.LogError("Stone guardian mission: required scene objects missing; mission disabled without locking door."); Destroy(gameObject); return; }
         heroHealth = hero.GetComponent<JungleHealth>();
         entrance.edgeHinges=true;entrance.swingDegrees=88f;
-        for (int i = 0; i < 2; i++) { originalPositions[i] = statues[i].transform.position; originalRotations[i] = statues[i].transform.rotation; }
+        for (int i = 0; i < 2; i++) { originalPositions[i] = statues[i].transform.position; originalRotations[i] = statues[i].transform.rotation; guardianRestScale[i] = statues[i].transform.localScale; }
         AttachGuardianColliders();
         AttachGuardianDetails();
         for (int i = 0; i < 2; i++)
@@ -584,6 +586,11 @@ public sealed class TempleGuardianMission : MonoBehaviour
     void DamageGuardian(int target,float damage)
     {
         health[target]=Mathf.Max(0,health[target]-damage);
+        if (statues[target] && guardianRestScale[target] == Vector3.zero)
+            guardianRestScale[target] = statues[target].transform.localScale;
+        guardianHitVersion[target]++;
+        if (health[target] > 0f) StartCoroutine(GuardianHitReaction(target, guardianHitVersion[target]));
+        else if (statues[target]) statues[target].transform.localScale = guardianRestScale[target];
         if(health[target]<=0)
         {
             if (guardianColliders[target]) guardianColliders[target].enabled=false;
@@ -599,6 +606,20 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 Notify("இரு காவலர்களும் வீழ்ந்தனர். கோயில் சாவியைக் கண்டுபிடிக்கவும்.",8);
             }
         }
+    }
+    System.Collections.IEnumerator GuardianHitReaction(int index, int version)
+    {
+        Transform body = statues[index] ? statues[index].transform : null;
+        if (!body) yield break;
+        float elapsed = 0f;
+        while (body && health[index] > 0f && guardianHitVersion[index] == version && elapsed < .42f)
+        {
+            elapsed += Time.deltaTime;
+            float impact = Mathf.Sin(Mathf.Clamp01(elapsed / .42f) * Mathf.PI) * .035f;
+            body.localScale = Vector3.Scale(guardianRestScale[index], new Vector3(1f + impact, 1f - impact, 1f + impact));
+            yield return null;
+        }
+        if (body && guardianHitVersion[index] == version) body.localScale = guardianRestScale[index];
     }
     void SetAncientWeapon(bool equipped)
     {
@@ -974,9 +995,9 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 bladeReachWeight=reach*(1f-release);
                 float strain=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.7f,1.1f,elapsed))*(1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(3.35f,3.85f,elapsed)));
                 bladeEffort=strain*(.65f+.35f*Mathf.Pow(Mathf.Sin(elapsed*4.2f),2f));
-                float pull=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2.55f,3.65f,elapsed));
+                float pull=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(2.30f,3.65f,elapsed));
                 float shake=Mathf.Sin(elapsed*16f)*.012f*strain;
-                relicBlade.localPosition=originalPosition+new Vector3(shake,.43f*pull,0f);
+                relicBlade.localPosition=originalPosition+new Vector3(shake,.70f*pull,0f);
                 relicBlade.localRotation=originalRotation*Quaternion.Euler(0f,0f,7f*pull+Mathf.Sin(elapsed*13f)*2f*strain);
                 yield return null;
             }
@@ -1018,7 +1039,7 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if(bladeClaiming && hero && !hero.IsDead && relicBlade && bladeReachWeight>0f && hero.animator && hero.animator.isHuman)
         {
             var chest=hero.animator.GetBoneTransform(HumanBodyBones.Chest);
-            if(chest)chest.localRotation=chest.localRotation*Quaternion.Euler((7f+15f*bladeEffort)*bladeReachWeight,0f,Mathf.Sin(Time.time*8f)*2f*bladeEffort);
+            if(chest)chest.localRotation=chest.localRotation*Quaternion.Euler((10f+22f*bladeEffort)*bladeReachWeight,0f,Mathf.Sin(Time.time*8f)*2f*bladeEffort);
             var hips=hero.animator.GetBoneTransform(HumanBodyBones.Hips);
             if(hips)hips.localRotation=hips.localRotation*Quaternion.Euler(-8f*bladeEffort,0f,0f);
             // Follow the actual cloned handle while it shakes and rises; the hand

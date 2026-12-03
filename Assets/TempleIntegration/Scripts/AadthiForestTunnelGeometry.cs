@@ -258,20 +258,68 @@ public static class AadthiForestTunnelGeometry
     {
         var shadowStone=atmosphere.MakeStoneMaterial(rock);
         var tooth=atmosphere.MakeStalactiteMesh();
+        // CC0 cave formations supplement the existing scanned rocks.
+        var imported = Resources.Load<GameObject>("CaveDanger/cave_stalac");
+        var importedFilter = imported ? imported.GetComponentInChildren<MeshFilter>() : null;
+        var importedTooth = importedFilter ? importedFilter.sharedMesh : null;
+        var floorAsset = Resources.Load<GameObject>("CaveDanger/cave_stalag1");
+        var floorFilter = floorAsset ? floorAsset.GetComponentInChildren<MeshFilter>() : null;
+        var floorTooth = floorFilter ? floorFilter.sharedMesh : null;
+        var formationMaterial = atmosphere.MakeFormationMaterial(shadowStone);
         for(int i=48;i<path.Count-40;i+=7)
         {
-            if(Shelter(i)>.08f)continue;
+            bool inShelter = Shelter(i)>.08f;
             var tangent=path[i+1].p-path[i-1].p;tangent.y=0;tangent.Normalize();
             var across=Vector3.Cross(Vector3.up,tangent).normalized;
             int sign=(i/7)%2==0?1:-1;
             var objectRoot=new GameObject("Jagged ceiling rock");objectRoot.transform.SetParent(parent,false);
             objectRoot.transform.position=path[i].p+across*(sign*2.45f)+Vector3.up*4.12f;
             objectRoot.transform.rotation=Quaternion.Euler(0,(i*47)%360,(i%3-1)*4f);
-            objectRoot.transform.localScale=new Vector3(.28f+(i%3)*.04f,.62f+(i%4)*.10f,.24f+(i%4)*.035f);
-            objectRoot.AddComponent<MeshFilter>().sharedMesh=tooth;
-            objectRoot.AddComponent<MeshRenderer>().sharedMaterial=shadowStone;
+            objectRoot.transform.localScale=new Vector3(.52f+(i%3)*.07f,.40f+(i%4)*.06f,.49f+(i%4)*.05f);
+            objectRoot.AddComponent<MeshFilter>().sharedMesh=importedTooth ? importedTooth : tooth;
+            objectRoot.AddComponent<MeshRenderer>().sharedMaterial=importedTooth ? formationMaterial : shadowStone;
 
-            if(rocks.Length==0 || i%2!=0)continue;
+            // A smaller second tooth makes the roof silhouette visibly uneven.
+            if (importedTooth)
+            {
+                var extra=new GameObject("Cave ceiling rock cluster",typeof(MeshFilter),typeof(MeshRenderer));
+                extra.transform.SetParent(parent,false);
+                extra.transform.position=path[i].p+across*(sign*1.05f)+Vector3.up*4.35f;
+                extra.transform.rotation=Quaternion.Euler(0,(i*71)%360,(i%3-1)*6f);
+                extra.transform.localScale=new Vector3(.40f,.36f,.39f);
+                extra.GetComponent<MeshFilter>().sharedMesh=importedTooth;
+                extra.GetComponent<MeshRenderer>().sharedMaterial=formationMaterial;
+            }
+            // Keep the centre and the boulder refuges clear: these formations
+            // are visual details embedded in the opposite cave wall.
+            if (!inShelter && floorTooth && (i/7)%2==0)
+            {
+                var spikes=new GameObject("Cave wall stone cluster",typeof(MeshFilter),typeof(MeshRenderer));
+                spikes.transform.SetParent(parent,false);
+                spikes.transform.position=path[i].p-across*(sign*3.35f)+Vector3.up*.12f;
+                spikes.transform.rotation=Quaternion.Euler(0,(i*31)%360,sign*8f);
+                spikes.transform.localScale=new Vector3(.40f,.40f,.40f);
+                spikes.GetComponent<MeshFilter>().sharedMesh=floorTooth;
+                spikes.GetComponent<MeshRenderer>().sharedMaterial=formationMaterial;
+            }
+
+            if(!inShelter && rocks.Length>0 && (i/7)%2==0)
+            {
+                // Rock masses embedded in the wall break up the smooth tunnel.
+                foreach(int wallSide in new[]{-1,1})
+                {
+                    var wallMesh=rocks[(i/7+(wallSide>0?1:0))%rocks.Length];
+                    var dimensions=wallMesh.bounds.size;
+                    var wallRock=new GameObject("Cave wall embedded rock",typeof(MeshFilter),typeof(MeshRenderer));
+                    wallRock.transform.SetParent(parent,false);
+                    wallRock.transform.position=path[i].p+across*(wallSide*4.0f)+Vector3.up*1.95f;
+                    wallRock.transform.rotation=Quaternion.Euler((i*7)%20,(i*47)%360,(i%3-1)*12f);
+                    wallRock.transform.localScale=new Vector3(2.25f/Mathf.Max(.001f,dimensions.x),2.5f/Mathf.Max(.001f,dimensions.y),1.9f/Mathf.Max(.001f,dimensions.z));
+                    wallRock.GetComponent<MeshFilter>().sharedMesh=wallMesh;
+                    wallRock.GetComponent<MeshRenderer>().sharedMaterial=shadowStone;
+                }
+            }
+            if(inShelter || rocks.Length==0 || i%2!=0)continue;
             var mesh=rocks[(i/7)%rocks.Length];var size=mesh.bounds.size;
             var debris=new GameObject("Cave wall rubble");debris.transform.SetParent(parent,false);
             debris.transform.position=path[i].p+across*(sign*3.35f)+Vector3.up*.07f;
@@ -440,7 +488,7 @@ public sealed class AadthiCaveAtmosphere : MonoBehaviour
 {
     readonly List<Light> lights=new List<Light>();
     readonly List<float> lightStrength=new List<float>(),lightPhase=new List<float>();
-    Material stoneMaterial,dustMaterial;
+    Material stoneMaterial,dustMaterial,formationMaterial;
     Texture2D dustTexture;
     Mesh stalactite;
 
@@ -450,6 +498,14 @@ public sealed class AadthiCaveAtmosphere : MonoBehaviour
     {
         stoneMaterial=new Material(source){name="Cave dark fractured rock",color=new Color(.44f,.43f,.39f)};
         return stoneMaterial;
+    }
+    public Material MakeFormationMaterial(Material source)
+    {
+        formationMaterial = new Material(source) { name = "Weathered cave formation" };
+        var texture = Resources.Load<Texture2D>("CaveDanger/rock_06") ?? Resources.Load<Texture2D>("CaveDanger/texture");
+        if (texture && formationMaterial.HasProperty("_BaseMap")) formationMaterial.SetTexture("_BaseMap", texture);
+        formationMaterial.color = new Color(.60f,.57f,.53f);
+        return formationMaterial;
     }
     public Mesh MakeStalactiteMesh()
     {
@@ -518,7 +574,7 @@ public sealed class AadthiCaveAtmosphere : MonoBehaviour
     }
     void OnDestroy()
     {
-        if(stoneMaterial)Destroy(stoneMaterial);if(dustMaterial)Destroy(dustMaterial);
+        if(stoneMaterial)Destroy(stoneMaterial);if(dustMaterial)Destroy(dustMaterial);if(formationMaterial)Destroy(formationMaterial);
         if(dustTexture)Destroy(dustTexture);if(stalactite)Destroy(stalactite);
     }
 }

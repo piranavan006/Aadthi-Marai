@@ -52,10 +52,10 @@ public sealed class AadthiForestUnderground : MonoBehaviour
     {
         if(built)return;built=true;
         surfaceEntry=Height(EntryX,RouteZ);surfaceExit=Height(ExitX,RouteZ);
-        rock=Make(new Color(.62f,.59f,.50f),true);darkRock=Make(new Color(.53f,.50f,.42f),true);
+        rock=Make(new Color(.60f,.57f,.53f),true);darkRock=Make(new Color(.60f,.57f,.51f),true);
         wood=Make(new Color(.20f,.12f,.07f));rune=Make(new Color(.95f,.63f,.24f),true);
-        var rockTexture=Resources.Load<Texture2D>("ForestCave/ForestSoil");
-        var floorTexture=rockTexture;
+        var rockTexture=Resources.Load<Texture2D>("CaveDanger/rock_06") ?? Resources.Load<Texture2D>("ForestCave/ForestSoil");
+        var floorTexture=Resources.Load<Texture2D>("CaveDanger/rocky_trail") ?? rockTexture;
         if(rockTexture && rock.HasProperty("_BaseMap"))rock.SetTexture("_BaseMap",rockTexture);
         if(floorTexture && darkRock.HasProperty("_BaseMap"))darkRock.SetTexture("_BaseMap",floorTexture);
         CarveHoles();

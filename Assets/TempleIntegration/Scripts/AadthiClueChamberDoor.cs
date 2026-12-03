@@ -282,8 +282,13 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         {
             roomLit=lit;
         }
-        if(chamberStone && chamberStone.HasProperty("_EmissionColor"))chamberStone.SetColor("_EmissionColor",lit?new Color(.12f,.085f,.05f):new Color(.045f,.035f,.025f));
-        if(floorStone && floorStone.HasProperty("_EmissionColor"))floorStone.SetColor("_EmissionColor",lit?new Color(.27f,.20f,.13f):new Color(.10f,.075f,.05f));
+        // Darken local stone when viewed from outside, without changing outdoor lighting.
+        bool cameraInside = Camera.main && ContainsPoint(Camera.main.transform.position);
+        Color stoneTint = cameraInside ? new Color(.55f,.50f,.43f) : new Color(.12f,.105f,.09f);
+        if (chamberStone && chamberStone.HasProperty("_BaseColor")) chamberStone.SetColor("_BaseColor", stoneTint);
+        if (floorStone && floorStone.HasProperty("_BaseColor")) floorStone.SetColor("_BaseColor", stoneTint);
+        if(chamberStone && chamberStone.HasProperty("_EmissionColor"))chamberStone.SetColor("_EmissionColor",cameraInside ? (lit?new Color(.12f,.085f,.05f):new Color(.045f,.035f,.025f)) : Color.black);
+        if(floorStone && floorStone.HasProperty("_EmissionColor"))floorStone.SetColor("_EmissionColor",cameraInside ? (lit?new Color(.27f,.20f,.13f):new Color(.10f,.075f,.05f)) : Color.black);
         foreach(var light in roomLights)if(light)light.intensity=Mathf.MoveTowards(light.intensity,lit?1.5f:.65f,Time.deltaTime*1.8f);
         UpdateDoorPuzzle();
         // Never dim global scene lighting: the exterior must stay visible when
