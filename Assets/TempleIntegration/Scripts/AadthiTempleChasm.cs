@@ -14,6 +14,8 @@ public sealed class AadthiTempleChasm : MonoBehaviour
     MeshCollider ravineFloorCollider;
     float previousFallY, stalledFallTime;
     bool trackingFall;
+    Material fractureMaterial;
+    Mesh fractureMesh;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register()
@@ -240,6 +242,7 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         SupportOtherRoutesAndTrees(rock);
         BuildBrokenRock(rock);
         BuildDangerSpikes(rock);
+        BuildBrokenClueCauseway(rock);
     }
 
     void BuildRockFloor(Material material)
@@ -360,6 +363,9 @@ public sealed class AadthiTempleChasm : MonoBehaviour
 
     void BuildDangerSpikes(Material rock)
     {
+        var imported = Resources.Load<GameObject>("CaveDanger/cave_stalag1");
+        var importedFilter = imported ? imported.GetComponentInChildren<MeshFilter>() : null;
+        var importedMesh = importedFilter ? importedFilter.sharedMesh : null;
         var vertices = new [] { new Vector3(-.5f,0,-.5f), new Vector3(.5f,0,-.5f), new Vector3(.5f,0,.5f), new Vector3(-.5f,0,.5f), new Vector3(0,1,0) };
         var mesh = new Mesh { name = "Broken pointed ravine rock" };
         mesh.vertices = vertices; mesh.triangles = new [] {0,4,1, 1,4,2, 2,4,3, 3,4,0, 0,1,2, 0,2,3}; mesh.RecalculateNormals();
@@ -371,10 +377,80 @@ public sealed class AadthiTempleChasm : MonoBehaviour
             var g=new GameObject("Sharp fallen rock",typeof(MeshFilter),typeof(MeshRenderer));g.transform.SetParent(transform,false);
             g.transform.position=new Vector3(x,Bottom+2f,z);
             g.transform.rotation=Quaternion.Euler(0,(float)random.NextDouble()*180f,(float)random.NextDouble()*12f-6f);
-            g.transform.localScale=new Vector3(1.2f+(float)random.NextDouble()*1.8f,2f+(float)random.NextDouble()*4f,1.2f+(float)random.NextDouble()*1.8f);
-            g.GetComponent<MeshFilter>().sharedMesh=mesh;g.GetComponent<MeshRenderer>().sharedMaterial=rock;
+            var chosen = importedMesh ? importedMesh : mesh;
+            var size = chosen.bounds.size;
+            float width=1.2f+(float)random.NextDouble()*1.8f,height=2f+(float)random.NextDouble()*4f,depth=1.2f+(float)random.NextDouble()*1.8f;
+            g.transform.localScale=new Vector3(width/Mathf.Max(.01f,size.x),height/Mathf.Max(.01f,size.y),depth/Mathf.Max(.01f,size.z));
+            g.transform.position += Vector3.up * (-chosen.bounds.min.y * g.transform.localScale.y);
+            g.GetComponent<MeshFilter>().sharedMesh=chosen;g.GetComponent<MeshRenderer>().sharedMaterial=rock;
         }
     }
+
+    void BuildBrokenClueCauseway(Material rock)
+    {
+        // Draw irregular dark fissures on the existing marked bridge. These are
+        // visual only: preserve the tested path and its collision geometry.
+        var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        if (!shader) return;
+        fractureMaterial = new Material(shader) { name = "Dark cracks in ancient stone", color = new Color(.055f,.045f,.035f) };
+        if (fractureMaterial.HasProperty("_Smoothness")) fractureMaterial.SetFloat("_Smoothness", .02f);
+        var vertices = new List<Vector3>(); var indices = new List<int>();
+        var pieces = new List<Renderer>();
+        foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if (!r || !r.gameObject.activeInHierarchy || r.name != "Black marked route continuous worn paving") continue;
+            Vector3 p=r.bounds.center;
+            if (p.x < -170f || p.x > -113f || p.z < 480f || p.z > 518f) continue;
+            pieces.Add(r);
+        }
+        pieces.Sort((a,b) => { int c=a.bounds.center.z.CompareTo(b.bounds.center.z); return c!=0 ? c : a.bounds.center.x.CompareTo(b.bounds.center.x); });
+        var debrisAsset=Resources.Load<GameObject>("CaveDanger/cave_stalag1");
+        var filter=debrisAsset ? debrisAsset.GetComponentInChildren<MeshFilter>() : null;
+        var debrisMesh=filter ? filter.sharedMesh : null;
+        for(int i=0;i<pieces.Count;i++)
+        {
+            var bounds=pieces[i].bounds; var centre=bounds.center;
+            bool alongX=bounds.size.x>bounds.size.z;
+            Vector3 across=alongX ? Vector3.right : Vector3.forward;
+            Vector3 forward=alongX ? Vector3.forward : Vector3.right;
+            float half=Mathf.Min(alongX ? bounds.extents.x : bounds.extents.z,1.0f);
+            if (i%3==0)
+            {
+                Vector3 start=centre-across*half*.78f;
+                start.y=bounds.max.y+.018f;
+                Vector3 middle=centre+forward*.09f;middle.y=start.y;
+                Vector3 end=centre+across*half*.72f-forward*.05f;end.y=start.y;
+                AddCrack(vertices,indices,start,middle,.028f);
+                AddCrack(vertices,indices,middle,end,.021f);
+                AddCrack(vertices,indices,middle,middle+across*.25f+forward*.13f,.012f);
+            }
+            if (debrisMesh && i%5==0)
+            {
+                int side=(i/5)%2==0?1:-1;
+                var fragment=new GameObject("Broken stone hanging from clue causeway",typeof(MeshFilter),typeof(MeshRenderer));
+                fragment.transform.SetParent(transform,false);
+                fragment.transform.position=centre+across*(side*(half+.10f))+Vector3.down*.27f;
+                fragment.transform.rotation=Quaternion.Euler(0,i*37f,side*82f);
+                fragment.transform.localScale=new Vector3(.19f,.22f,.19f);
+                fragment.GetComponent<MeshFilter>().sharedMesh=debrisMesh;
+                var renderer=fragment.GetComponent<MeshRenderer>();renderer.sharedMaterial=rock;renderer.shadowCastingMode=ShadowCastingMode.Off;
+            }
+        }
+        if(vertices.Count==0)return;
+        fractureMesh=new Mesh { name="Clue causeway fractured surface" };
+        fractureMesh.SetVertices(vertices);fractureMesh.SetTriangles(indices,0);fractureMesh.RecalculateNormals();fractureMesh.RecalculateBounds();
+        var cracks=new GameObject("Clue causeway fissures",typeof(MeshFilter),typeof(MeshRenderer));
+        cracks.transform.SetParent(transform,false);cracks.GetComponent<MeshFilter>().sharedMesh=fractureMesh;
+        var crackRenderer=cracks.GetComponent<MeshRenderer>();crackRenderer.sharedMaterial=fractureMaterial;crackRenderer.shadowCastingMode=ShadowCastingMode.Off;
+    }
+    static void AddCrack(List<Vector3> vertices,List<int> indices,Vector3 a,Vector3 b,float width)
+    {
+        Vector3 side=Vector3.Cross(Vector3.up,(b-a).normalized)*width;
+        int n=vertices.Count;
+        vertices.Add(a-side);vertices.Add(a+side);vertices.Add(b-side);vertices.Add(b+side);
+        indices.AddRange(new[]{n,n+2,n+1,n+1,n+2,n+3});
+    }
+    void OnDestroy() { if(fractureMaterial)Destroy(fractureMaterial);if(fractureMesh)Destroy(fractureMesh); }
 
     void Box(string label,Vector3 position,Vector3 size,Material material,Quaternion rotation,bool solid=false)
     {

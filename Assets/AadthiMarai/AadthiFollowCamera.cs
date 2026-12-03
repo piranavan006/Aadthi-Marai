@@ -70,6 +70,51 @@ public class AadthiFollowCamera : MonoBehaviour
     private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
     private static readonly float[] ChamberAngles = { 25f, -25f, 50f, -50f, 80f, -80f };
     private static readonly float[] ChamberEmergencyAngles = { 110f, -110f, 145f, -145f, 180f };
+    // Some decorative rocks have no collider; restore them when they leave the lens.
+    private MeshRenderer[] cameraRockCandidates;
+    private float nextRockSearch;
+    private readonly System.Collections.Generic.HashSet<Renderer> cameraHiddenRocks = new System.Collections.Generic.HashSet<Renderer>();
+    private readonly System.Collections.Generic.List<Renderer> rockRestore = new System.Collections.Generic.List<Renderer>();
+    void UpdateRockVisibility(Vector3 cameraPosition, Vector3 focus)
+    {
+        if (cameraRockCandidates == null || Time.time >= nextRockSearch)
+        {
+            var found = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
+            var rocks = new System.Collections.Generic.List<MeshRenderer>();
+            foreach (var r in found)
+            {
+                if (!r || (target && r.transform.IsChildOf(target))) continue;
+                string n = r.name.ToLowerInvariant();
+                if (n.Contains("rock") || n.Contains("boulder")) rocks.Add(r);
+            }
+            cameraRockCandidates = rocks.ToArray(); nextRockSearch = Time.time + 3f;
+        }
+        Vector3 line = focus - cameraPosition;
+        float length = line.magnitude;
+        if (length < .01f) return;
+        var ray = new Ray(cameraPosition, line / length);
+        rockRestore.Clear();
+        foreach (var r in cameraHiddenRocks) rockRestore.Add(r);
+        foreach (var r in cameraRockCandidates)
+        {
+            if (!r || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+            Bounds b = r.bounds;
+            if (b.size.x > 12f || b.size.y > 12f || b.size.z > 12f) continue;
+            b.Expand(.08f);
+            float entry;
+            bool blocks = (b.Contains(cameraPosition) || (b.IntersectRay(ray, out entry) && entry < .45f))
+                          && b.SqrDistance(focus) < 36f;
+            if (!blocks) continue;
+            if (cameraHiddenRocks.Contains(r)) rockRestore.Remove(r);
+            else if (!r.forceRenderingOff) { r.forceRenderingOff = true; cameraHiddenRocks.Add(r); }
+        }
+        foreach (var r in rockRestore) { if (r) r.forceRenderingOff = false; cameraHiddenRocks.Remove(r); }
+    }
+    void RestoreCameraRocks()
+    {
+        foreach (var r in cameraHiddenRocks) if (r) r.forceRenderingOff = false;
+        cameraHiddenRocks.Clear();
+    }
     private AadthiTempleDoor[] nearbyDoors;
     private float nextDoorSearch;
 
@@ -252,8 +297,8 @@ public class AadthiFollowCamera : MonoBehaviour
 
     void LateUpdate()
     {
-        if (!target) return;
-        if(cinematicViewHeld){transform.SetPositionAndRotation(cinematicPosition,cinematicRotation);return;}
+        if (!target) { RestoreCameraRocks(); return; }
+        if(cinematicViewHeld){RestoreCameraRocks();transform.SetPositionAndRotation(cinematicPosition,cinematicRotation);return;}
         if (!initialized) InitializeOrbit();
         float dt=Time.deltaTime;
         if(dt<=0)return;
@@ -323,12 +368,13 @@ public class AadthiFollowCamera : MonoBehaviour
             if(!CameraOverlapsGeometry(previous) && Vector3.Distance(previous,smoothedFocus)<distance+2f)
             {
                 Vector3 look=smoothedFocus-previous;
-                if(look.sqrMagnitude>.001f){transform.SetPositionAndRotation(previous,Quaternion.LookRotation(look,Vector3.up));HideHeroForCloseCamera(false);return;}
+                if(look.sqrMagnitude>.001f){transform.SetPositionAndRotation(previous,Quaternion.LookRotation(look,Vector3.up));HideHeroForCloseCamera(false);UpdateRockVisibility(previous,focus);return;}
             }
         }
         // If completely enclosed, don't render the inside of the character.
         HideHeroForCloseCamera(heroHiddenForCamera ? currentDistance < 1.35f : currentDistance < 1.1f);
         transform.SetPositionAndRotation(destination, rotation);
+        UpdateRockVisibility(destination,focus);
     }
 
     void ReleaseCursor()
@@ -347,6 +393,7 @@ public class AadthiFollowCamera : MonoBehaviour
     void OnDisable()
     {
         HideHeroForCloseCamera(false);
+        RestoreCameraRocks();
         if (ownsCursor) ReleaseCursor();
     }
 }

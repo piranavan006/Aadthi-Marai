@@ -24,6 +24,8 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
     static readonly string[] compassDirections = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
     Vector2 previousSize;
     bool ready;
+    RectTransform cluePin;
+    Vector3 cluePinScale;
 
     void Awake()
     {
@@ -39,6 +41,7 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
         {
             var pin = landmarkPins[i];
             if (!pin || pin.name != "Clue C1") continue;
+            cluePin = pin; cluePinScale = pin.localScale;
             // The puzzle occupies the chamber centre; use the same world point
             // on both the minimap and the paper atlas.
             landmarkPositions[i] = data.WorldToUV(new Vector3(-102f, 0f, 515.5f));
@@ -58,6 +61,14 @@ public sealed class AadthiMapViewport : MonoBehaviour, IBeginDragHandler, IDragH
     void LateUpdate()
     {
         if (!data || !content || !marker || !player) return;
+        if (!cluePin) SetClueRoomMarker();
+        if (cluePin)
+        {
+            float pulse = .5f + .5f * Mathf.Sin(Time.unscaledTime * 3.2f);
+            cluePin.localScale = cluePinScale * (1f + .22f * pulse);
+            var graphic = cluePin.GetComponent<UnityEngine.UI.Graphic>();
+            if (graphic) { var c = graphic.color; c.a = Mathf.Lerp(.50f, 1f, pulse); graphic.color = c; }
+        }
         if (!viewport) viewport = (RectTransform)transform;
         if (!ready || previousSize != viewport.rect.size) { ApplySize(); ready = true; }
         float mapAngle = miniature ? player.eulerAngles.y : 0f;
