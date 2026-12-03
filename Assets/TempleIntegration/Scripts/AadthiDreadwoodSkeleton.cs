@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -60,6 +61,7 @@ public sealed class AadthiDreadwoodSkeletonAmbush : MonoBehaviour
         if(Time.time>=noticeUntil || !hero || hero.IsDead || AadthiGameSettings.MenuVisible)return;
         float w=Mathf.Min(580f,Screen.width-20f);
         GUI.Box(new Rect((Screen.width-w)*.5f,Screen.height-155f,w,40f),"THE DEAD AWAKEN  •  E: DRAW KATANA  •  LEFT CLICK / J: ATTACK");
+        GUI.Label(new Rect(12f,Screen.height-28f,650f,22f),"Rotwalker model: Sotudios (modified), CC BY 4.0 · See Third-Party Credits");
     }
 }
 
@@ -75,15 +77,27 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     static Mesh longBoneMesh;
     static Texture2D weatheredBoneTexture;
     static Material riseDustMaterial;
+    static Material swordTrailMaterial;
+    static AudioClip swordSwingClip;
     static int nextEyeColour;
     Material bone,dark,metal,eyeGlow;
     State state;float stateStarted,nextAttack,health=MaximumHealth,verticalSpeed,hitUntil;
     bool struck,riseStarted,mountainWarrior,attackSoundPlayed;
-    float motionOffset, stridePhase, nextFootRattle;
+    float motionOffset, stridePhase, nextFootRattle, shockUntil;
     int riseRattleStep;
     int lastGroundedFoot;
+    Transform warriorModel;
+    TrailRenderer swordTrail;
+    readonly List<WarriorBoneLink> warriorBones=new List<WarriorBoneLink>();
+    readonly List<Material> warriorMaterials=new List<Material>();
+    sealed class WarriorBoneLink
+    {
+        public Transform source, target;
+        public Quaternion rest;
+    }
     public bool IsDead=>state==State.Dead;
     public float Health=>health;
+    public float MaxHealth=>MaximumHealth;
     public bool HasEmerged=>state!=State.Rising;
 
     public void Initialize(AadthiHeroMovement target,float riseDelay=0f,bool mountain=false)
@@ -91,7 +105,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         hero=target;heroHealth=target?target.GetComponent<JungleHealth>():null;motor=GetComponent<CharacterController>();
         mountainWarrior=mountain;motionOffset=riseDelay*2.7f;stridePhase=riseDelay*2f;nextFootRattle=Time.time+riseDelay+3f;
         motor.height=1.9f;motor.radius=.27f;motor.center=Vector3.up*.95f;motor.stepOffset=.3f;motor.slopeLimit=50f;
-        BuildFigure();BuildRiseClaws();BuildHealthBar();figure.localPosition=Vector3.down*1.8f;state=State.Rising;stateStarted=Time.time+riseDelay;motor.detectCollisions=false;
+        BuildFigure();BuildWarriorPreview();BuildRiseClaws();BuildHealthBar();figure.localPosition=Vector3.down*1.8f;state=State.Rising;stateStarted=Time.time+riseDelay;motor.detectCollisions=false;
         Active.Add(this);
     }
     void BuildHealthBar()
@@ -110,6 +124,7 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
     }
     void LateUpdate()
     {
+        AnimateWarriorPreview();
         if(!healthBarCanvas)return;
         bool visible=!IsDead && hero && !hero.IsDead && (state!=State.Rising || Time.time-stateStarted>.9f) && (hero.transform.position-transform.position).sqrMagnitude<900f;
         healthBarCanvas.enabled=visible;
@@ -120,6 +135,110 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
             Vector3 facing=healthBarCanvas.transform.position-camera.transform.position;
             if(facing.sqrMagnitude>.001f)healthBarCanvas.transform.rotation=Quaternion.LookRotation(facing,Vector3.up);
         }
+    }
+    // The original procedural pivots continue to drive the warrior's combat animations.
+    void BuildWarriorPreview()
+    {
+        var prefab=Resources.Load<GameObject>("SkeletonWarrior/RealisticUndeadArmed");
+        if(!prefab){Debug.LogWarning("Skeleton warrior preview model is missing; using the original skeleton.");return;}
+        var model=Instantiate(prefab,figure,false);
+        model.name="Armored skeleton preview";
+        var transforms=model.GetComponentsInChildren<Transform>(true);
+        var links=new (string name,Transform source)[] {
+            ("Spine02",torso),("Head",head),
+            ("LeftArm",leftArm),("LeftForeArm",leftElbow),
+            ("RightArm",rightArm),("RightForeArm",rightElbow),
+            ("LeftUpLeg",leftLeg),("LeftLeg",leftKnee),
+            ("RightUpLeg",rightLeg),("RightLeg",rightKnee)
+        };
+        foreach(var link in links)
+        {
+            Transform target=null;
+            foreach(var item in transforms)if(item.name==link.name){target=item;break;}
+            if(!target)
+            {
+                Debug.LogWarning("Skeleton warrior preview rig is missing bone "+link.name+"; using the original skeleton.");
+                warriorBones.Clear();Destroy(model);return;
+            }
+            warriorBones.Add(new WarriorBoneLink{source=link.source,target=target,rest=target.localRotation});
+        }
+        warriorModel=model.transform;
+        foreach(var item in transforms)
+        {
+            if(item.name!="SwordTrailTip")continue;
+            var shader=Shader.Find("Sprites/Default");
+            if(!shader)break;
+            if(!swordTrailMaterial)swordTrailMaterial=new Material(shader){name="Skeleton sword trail"};
+            swordTrail=item.gameObject.AddComponent<TrailRenderer>();
+            swordTrail.sharedMaterial=swordTrailMaterial;
+            swordTrail.time=.20f;swordTrail.minVertexDistance=.025f;
+            swordTrail.widthCurve=new AnimationCurve(new Keyframe(0f,.16f),new Keyframe(.5f,.11f),new Keyframe(1f,0f));
+            swordTrail.colorGradient=new Gradient{colorKeys=new[]{new GradientColorKey(new Color(1f,.88f,.64f),0f),new GradientColorKey(new Color(.65f,.72f,.76f),1f)},alphaKeys=new[]{new GradientAlphaKey(.65f,0f),new GradientAlphaKey(0f,1f)}};
+            swordTrail.numCornerVertices=2;swordTrail.numCapVertices=2;
+            swordTrail.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            swordTrail.receiveShadows=false;swordTrail.emitting=false;
+            break;
+        }
+        foreach(var renderer in figure.GetComponentsInChildren<MeshRenderer>(true))
+            if(!renderer.transform.IsChildOf(warriorModel))renderer.enabled=false;
+        var lit=Shader.Find("Universal Render Pipeline/Lit");
+        if(lit)foreach(var renderer in model.GetComponentsInChildren<Renderer>(true))
+        {
+            var oldMaterials=renderer.sharedMaterials;
+            var skin=renderer as SkinnedMeshRenderer;
+            bool bodyMesh=skin && skin.sharedMesh && skin.sharedMesh.vertexCount>20000;
+            if(skin)skin.updateWhenOffscreen=true;
+            for(int i=0;i<oldMaterials.Length;i++)
+            {
+                var original=oldMaterials[i];if(!original || !original.shader)continue;
+                if(!bodyMesh && original.shader.name!="Standard" && original.shader.isSupported)continue;
+                var replacement=new Material(lit){name=original.name+" (URP)",color=original.color,mainTexture=original.mainTexture};
+                if(bodyMesh)
+                {
+                    var albedo=Resources.Load<Texture2D>("SkeletonWarrior/rotwalker_basecolor");
+                    if(albedo){replacement.color=Color.white;replacement.mainTexture=albedo;}
+                }
+                if(replacement.HasProperty("_Smoothness"))replacement.SetFloat("_Smoothness",.12f);
+                warriorMaterials.Add(replacement);oldMaterials[i]=replacement;
+            }
+            renderer.sharedMaterials=oldMaterials;
+        }
+    }
+    void AnimateWarriorPreview()
+    {
+        foreach(var link in warriorBones)
+        {
+            if(!link.source || !link.target || !link.target.parent)continue;
+            Quaternion worldDelta=link.source.parent.rotation*link.source.localRotation*Quaternion.Inverse(link.source.parent.rotation);
+            Quaternion parentRotation=link.target.parent.rotation;
+            link.target.localRotation=Quaternion.Inverse(parentRotation)*worldDelta*parentRotation*link.rest;
+        }
+        if(swordTrail)
+        {
+            float attackTime=Time.time-stateStarted;
+            swordTrail.emitting=state==State.Windup && attackTime>=.51f && attackTime<.83f;
+        }
+    }
+    IEnumerator FallWarriorPreview()
+    {
+        // Bake the currently posed skinned model before releasing its parts.
+        // If a platform cannot read the mesh, keep the normal fall as a fallback.
+        if(warriorModel && AadthiSkeletonFragments.TryCreate(warriorModel,transform,hero?hero.GetComponent<Collider>():null))
+        {
+            warriorModel.gameObject.SetActive(false);
+            Destroy(gameObject,8f);
+            yield break;
+        }
+        Vector3 start=figure.localPosition;Quaternion rotation=figure.localRotation;
+        float elapsed=0f;
+        while(elapsed<.8f)
+        {
+            elapsed+=Time.deltaTime;float t=Mathf.SmoothStep(0f,1f,Mathf.Clamp01(elapsed/.8f));
+            figure.localRotation=rotation*Quaternion.Euler(0f,0f,82f*t);
+            figure.localPosition=start+Vector3.down*(.12f*t);yield return null;
+        }
+        yield return new WaitForSeconds(3f);
+        Destroy(gameObject);
     }
     static Material Material(Color color)
     {
@@ -350,12 +469,18 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         }
         if(state==State.Recovering)
         {
-            float u=Mathf.Clamp01(t/.55f);rightArm.localRotation=Quaternion.Slerp(rightArm.localRotation,Quaternion.identity,u*Time.deltaTime*8f);
-            torso.localRotation=Quaternion.Slerp(torso.localRotation,Quaternion.identity,Time.deltaTime*5f);
+            float u=Mathf.Clamp01(t/.55f);
+            if(Time.time<shockUntil)
+            {
+                float shake=Mathf.Sin(Time.time*34f);torso.localRotation=Quaternion.Euler(-24f+shake*7f,0f,shake*5f);
+                rightArm.localRotation=Quaternion.Euler(-45f+shake*10f,0f,-20f);leftArm.localRotation=Quaternion.Euler(-35f-shake*8f,0f,20f);
+                head.localRotation=Quaternion.Euler(-12f,0f,shake*7f);
+            }
+            else {rightArm.localRotation=Quaternion.Slerp(rightArm.localRotation,Quaternion.identity,u*Time.deltaTime*8f);torso.localRotation=Quaternion.Slerp(torso.localRotation,Quaternion.identity,Time.deltaTime*5f);}
             if(t>=.55f){state=State.Chasing;stateStarted=Time.time;}ApplyGravity(Vector3.zero);return;
         }
         if(distance<1.45f && Mathf.Abs(delta.y)<1.7f && Time.time>=nextAttack)
-        {state=State.Windup;stateStarted=Time.time;struck=false;attackSoundPlayed=false;ApplyGravity(Vector3.zero);return;}
+        {state=State.Windup;stateStarted=Time.time;struck=false;attackSoundPlayed=false;if(swordTrail)swordTrail.Clear();ApplyGravity(Vector3.zero);return;}
         bool moving=distance>1.22f && distance<38f && Time.time>=hitUntil;
         AnimateMountainChase(moving,flat);
     }
@@ -388,16 +513,25 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         float wind=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.52f,t));
         float swing=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.52f,.78f,t));
         float settle=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.78f,1.12f,t));
-        rightArm.localRotation=Quaternion.Euler(-88f*wind+125f*swing,8f*wind,-12f+20f*wind-15f*swing);
-        rightElbow.localRotation=Quaternion.Euler(-35f-40f*wind+40f*swing,0,0);
-        leftArm.localRotation=Quaternion.Euler(-18f-20f*wind,0,12f);
-        torso.localRotation=Quaternion.Euler(7f-9f*wind+14f*swing,24f*wind-38f*swing,3f*wind);
+        Vector3 arm=Vector3.Lerp(new Vector3(-12f,0f,-8f),new Vector3(-105f,-16f,-27f),wind);
+        arm=Vector3.Lerp(arm,new Vector3(45f,24f,32f),swing);
+        arm=Vector3.Lerp(arm,new Vector3(-12f,0f,-8f),settle);
+        rightArm.localRotation=Quaternion.Euler(arm);
+        rightElbow.localRotation=Quaternion.Euler(Mathf.Lerp(-30f-45f*wind+40f*swing,-30f,settle),0,0);
+        leftArm.localRotation=Quaternion.Euler(Mathf.Lerp(-15f-23f*wind+8f*swing,-15f,settle),0,10f);
+        torso.localRotation=Quaternion.Euler(Mathf.Lerp(8f-10f*wind+16f*swing,8f,settle),Mathf.Lerp(25f*wind-45f*swing,0f,settle),Mathf.Lerp(4f*wind-7f*swing,0f,settle));
         head.localRotation=Quaternion.Euler(-4f, -12f*wind+12f*swing, 3f*Mathf.Sin(motionOffset));
         leftLeg.localRotation=Quaternion.Euler(-10f*wind+18f*swing,0,0);
         rightLeg.localRotation=Quaternion.Euler(8f*wind-8f*swing,0,0);
         leftKnee.localRotation=Quaternion.Euler(14f*wind+8f*swing,0,0);
         rightKnee.localRotation=Quaternion.Euler(10f*wind,0,0);
-        if(!attackSoundPlayed && t>=.50f){attackSoundPlayed=true;AadthiEncounterAudio.Play(transform.position+Vector3.up,AadthiEncounterAudio.Cue.BoneHit,.35f);}
+        if(!attackSoundPlayed && t>=.50f)
+        {
+            attackSoundPlayed=true;
+            if(!swordSwingClip)swordSwingClip=Resources.Load<AudioClip>("RealisticSfx/SwordSwing");
+            if(swordSwingClip)AudioSource.PlayClipAtPoint(swordSwingClip,transform.position+Vector3.up,.55f);
+            AadthiEncounterAudio.Play(transform.position+Vector3.up,AadthiEncounterAudio.Cue.BoneHit,.20f);
+        }
         if(!struck && t>=.67f){struck=true;if(distance<1.65f && Mathf.Abs(delta.y)<1.8f && !heroHealth.IsDefeated)heroHealth.Damage(AttackDamage);}
         if(settle>=1f){state=State.Recovering;stateStarted=Time.time;nextAttack=Time.time+1.45f;}
         ApplyGravity(Vector3.zero);
@@ -435,9 +569,15 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         health=Mathf.Max(0f,health-damage);hitUntil=Time.time+.25f;
         if(healthBarFill)healthBarFill.anchorMax=new Vector2(health/MaximumHealth,1f);
         if(health<=0f && healthBarCanvas)healthBarCanvas.enabled=false;
-        if(health<=0f){AadthiEncounterAudio.Play(transform.position+Vector3.up,AadthiEncounterAudio.Cue.BoneDeath,.85f);state=State.Dead;stateStarted=Time.time;if(motor)motor.enabled=false;BreakApart();}
+        if(health<=0f){AadthiEncounterAudio.Play(transform.position+Vector3.up,AadthiEncounterAudio.Cue.BoneDeath,.85f);state=State.Dead;stateStarted=Time.time;if(motor)motor.enabled=false;if(warriorModel)StartCoroutine(FallWarriorPreview());else BreakApart();}
         else {state=State.Recovering;stateStarted=Time.time;nextAttack=Time.time+.7f;torso.localRotation=Quaternion.Euler(-20f,0,0);}
         return true;
+    }
+    public bool TakeLightningHit()
+    {
+        bool hit=TakeHit(MaximumHealth*.5f);
+        if(hit && !IsDead)shockUntil=Time.time+.5f;
+        return hit;
     }
     void BreakApart()
     {
@@ -482,5 +622,6 @@ public sealed class AadthiDreadwoodSkeleton : MonoBehaviour
         }
         return best && best.TakeHit(damage);
     }
-    void OnDestroy(){Active.Remove(this);foreach(var f in GetComponentsInChildren<MeshFilter>(true))if(f.sharedMesh && f.sharedMesh.name.EndsWith(" combined"))Destroy(f.sharedMesh);if(bone)Destroy(bone);if(dark)Destroy(dark);if(metal)Destroy(metal);if(eyeGlow)Destroy(eyeGlow);}
+    void OnDestroy(){foreach(var material in warriorMaterials)if(material)Destroy(material);Active.Remove(this);foreach(var f in GetComponentsInChildren<MeshFilter>(true))if(f.sharedMesh && f.sharedMesh.name.EndsWith(" combined"))Destroy(f.sharedMesh);if(bone)Destroy(bone);if(dark)Destroy(dark);if(metal)Destroy(metal);if(eyeGlow)Destroy(eyeGlow);}
 }
+

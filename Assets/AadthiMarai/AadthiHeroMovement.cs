@@ -46,6 +46,17 @@ public class AadthiHeroMovement : MonoBehaviour
 
     private bool katanaTransferPending, katanaTransferToSheath;
     public bool IsKatanaDrawn => swordDrawn;
+    // The carried katana lives under a separate scale-isolated root when drawn.
+    // Expose its actual tip so effects follow the weapon instead of the player root.
+    public Vector3 LightningSwordTip
+    {
+        get
+        {
+            if (!katana) return swordHand ? swordHand.position : transform.position + Vector3.up;
+            var tip = katana.Find("Dark Katana Model/Dark katana swing trail");
+            return tip ? tip.position : katana.TransformPoint(0f, .62f, 0f);
+        }
+    }
     public bool CombatAttackActive { get; set; }
     public bool HasMovementInput { get; private set; }
     public bool IsKatanaBusy => swordBusy || CombatAttackActive || IsReactingToImpact || IsZiplining;
@@ -636,6 +647,14 @@ public class AadthiHeroMovement : MonoBehaviour
             || !katanaCarryRoot || katana.parent != katanaCarryRoot) return;
         if (CombatAttackActive) { GetComponent<AadthiKatanaCombat>()?.ApplyAttackPose(); var combatGrip=animator.GetComponent<AadthiKatanaGrip>(); AlignSwordGrip(combatGrip ? combatGrip.SwordRotation : reachMotion.SwordRotation); }
         else AlignSwordGrip(reachMotion.SwordRotation);
+    }
+    // Called after the normal LateUpdate so locomotion cannot overwrite the cast pose.
+    public void ApplyLightningCastPose(AadthiLightningPower lightning)
+    {
+        if(!lightning || !swordDrawn || IsDead || IsZiplining || IsReactingToImpact || CombatAttackActive || !animator || !katana || !reachMotion || !swordHand || !lightning.ApplyCastPose())return;
+        var grip=animator.GetComponent<AadthiKatanaGrip>();
+        if(grip)grip.Apply(1f);
+        AlignSwordGrip(grip ? grip.SwordRotation : reachMotion.SwordRotation);
     }
 
     // The moving-jump reference lifts one knee forward and tucks the trailing

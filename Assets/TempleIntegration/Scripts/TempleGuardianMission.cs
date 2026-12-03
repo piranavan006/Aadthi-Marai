@@ -199,6 +199,13 @@ public sealed class TempleGuardianMission : MonoBehaviour
     }
     public bool IsEntrance(AadthiTempleDoor door) => door == entrance;
     public bool EntranceLocked => ready && progress.Current < TempleGuardianProgress.Objective.EnterTemple;
+    public bool LightningEnemiesNearby(Vector3 position,float radius)
+    {
+        if(!ready || !awakened || progress.Current>=TempleGuardianProgress.Objective.FindTempleKey)return false;
+        for(int i=0;i<statues.Length;i++)
+            if(statues[i] && health[i]>0f && GuardianDistance(i,position)<radius && Mathf.Abs(statues[i].bounds.center.y-position.y)<12f)return true;
+        return false;
+    }
     void Update()
     {
         if (!ready || !hero) return;
@@ -557,6 +564,25 @@ public sealed class TempleGuardianMission : MonoBehaviour
         AadthiEncounterAudio.Play(statues[target].bounds.ClosestPoint(position+Vector3.up),AadthiEncounterAudio.Cue.MetalStone,.9f);
         if(!progress.BladeClaimed || !specialEquipped || progress.Current!=TempleGuardianProgress.Objective.DefeatGuardians)
         { Notify("சாதாரண ஆயுதங்களால் கல்லை வெல்ல முடியாது. பழங்கால வாளைத் தேடுங்கள்.",3);return true; }
+        DamageGuardian(target,damage);
+        return true;
+    }
+    public int ApplyLightningAt(Vector3 position,float radius)
+    {
+        if(!ready || progress.Current!=TempleGuardianProgress.Objective.DefeatGuardians)return 0;
+        int hits=0;
+        for(int i=0;i<statues.Length;i++)
+        {
+            if(!statues[i] || health[i]<=0f)continue;
+            var b=statues[i].bounds;
+            Vector3 p=new Vector3(Mathf.Clamp(position.x,b.min.x,b.max.x),position.y,Mathf.Clamp(position.z,b.min.z,b.max.z));
+            if((p-position).sqrMagnitude>radius*radius || position.y<b.min.y-3f || position.y>b.max.y+3f)continue;
+            DamageGuardian(i,GuardianMaxHealth*.5f);hits++;
+        }
+        return hits;
+    }
+    void DamageGuardian(int target,float damage)
+    {
         health[target]=Mathf.Max(0,health[target]-damage);
         if(health[target]<=0)
         {
@@ -573,7 +599,6 @@ public sealed class TempleGuardianMission : MonoBehaviour
                 Notify("இரு காவலர்களும் வீழ்ந்தனர். கோயில் சாவியைக் கண்டுபிடிக்கவும்.",8);
             }
         }
-        return true;
     }
     void SetAncientWeapon(bool equipped)
     {
@@ -785,6 +810,9 @@ public sealed class TempleGuardianMission : MonoBehaviour
         if(!blade){Debug.LogWarning("Ancient sword: hero katana model was not found.");return;}
         var model=Instantiate(blade.parent.gameObject,relicBlade,false);
         model.name="Ancient sword model";model.SetActive(true);
+        // The shrine can be built before the player's visual installer runs.
+        // Install the same sword explicitly rather than relying on a cloned component.
+        AadthiDarkKatanaVisual.Attach(model.transform);
         model.transform.localPosition=new Vector3(0,1.25f,0);
         model.transform.localRotation=Quaternion.Euler(0,0,180f);
         model.transform.localScale=Vector3.one*1.5f;
@@ -1125,18 +1153,18 @@ public sealed class TempleGuardianMission : MonoBehaviour
         string objective;
         switch(progress.Current)
         {
-            case TempleGuardianProgress.Objective.InvestigateEntrance: objective="கோயிலை ஆராயுங்கள்";break;
-            case TempleGuardianProgress.Objective.DiscoverShrine: objective="தெற்கு வாயிலுக்கு வெளியே சன்னதியைத் தேடுங்கள்";break;
-            case TempleGuardianProgress.Objective.SolveTrial: objective="உடைந்த பாலத்தை உயர்த்திக் கடக்கவும்";break;
-            case TempleGuardianProgress.Objective.ClaimBlade: objective="பழங்கால வாளை எடுக்கவும்";break;
-            case TempleGuardianProgress.Objective.ReturnToTemple: objective="கோயிலுக்குத் திரும்புங்கள்";break;
-            case TempleGuardianProgress.Objective.DefeatGuardians: objective="இரு காவலர்களையும் வெல்லுங்கள்";break;
-            case TempleGuardianProgress.Objective.FindTempleKey: objective="கோயில் சாவியைக் கண்டுபிடிக்கவும்";break;
-            case TempleGuardianProgress.Objective.UnlockTempleDoor: objective="கதவில் சாவியைப் பயன்படுத்தவும்";break;
-            case TempleGuardianProgress.Objective.EnterTemple: objective="கோயிலுக்குள் செல்லுங்கள்";break;
-            default: objective="கோயிலை அடைந்துவிட்டீர்கள்";break;
+            case TempleGuardianProgress.Objective.InvestigateEntrance: objective="Explore the temple";break;
+            case TempleGuardianProgress.Objective.DiscoverShrine: objective="Find the shrine outside the southern gate";break;
+            case TempleGuardianProgress.Objective.SolveTrial: objective="Raise and cross the broken bridge";break;
+            case TempleGuardianProgress.Objective.ClaimBlade: objective="Collect the ancient sword";break;
+            case TempleGuardianProgress.Objective.ReturnToTemple: objective="Return to the temple";break;
+            case TempleGuardianProgress.Objective.DefeatGuardians: objective="Defeat both guardians";break;
+            case TempleGuardianProgress.Objective.FindTempleKey: objective="Find the temple key";break;
+            case TempleGuardianProgress.Objective.UnlockTempleDoor: objective="Use the key on the temple door";break;
+            case TempleGuardianProgress.Objective.EnterTemple: objective="Enter the temple";break;
+            default: objective="You have reached the temple";break;
         }
-        if(progress.BladeClaimed) AadthiTamilGUI.Box(new Rect(Screen.width-265,140,240,34), specialEquipped ? "V: பழங்கால வாள்" : "V: சாதாரண வாள்",15);
+        if(progress.BladeClaimed) AadthiTamilGUI.Box(new Rect(Screen.width-265,140,240,34), specialEquipped ? "V: Ancient sword" : "V: Normal sword",15);
         AadthiTamilGUI.Box(new Rect(Screen.width-380,90,355,45),objective,16);
         if(progress.Current==TempleGuardianProgress.Objective.SolveTrial && Horizontal(hero.transform.position,ShrinePosition)<32f)
         {

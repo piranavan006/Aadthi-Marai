@@ -241,6 +241,8 @@ public class RoyalUI : MonoBehaviour {
  }
 
  Coroutine adventureLoading;
+ UnityEngine.ThreadPriority previousLoadingPriority; bool changedLoadingPriority;
+ void RestoreLoadingPriority(){if(changedLoadingPriority){Application.backgroundLoadingPriority=previousLoadingPriority;changedLoadingPriority=false;}}
  public void LoadAdventureDirectly(){LoadAdventureDirectly(gameplayScene);}
  public void LoadAdventureDirectly(string scene){if(adventureLoading==null)adventureLoading=StartCoroutine(LoadAdventure(scene));}
  IEnumerator LoadAdventure(string targetScene){
@@ -249,14 +251,21 @@ public class RoyalUI : MonoBehaviour {
   AsyncOperation operation=null;var menuEvents=Find<EventSystem>("RoyalEventSystem");if(menuEvents)menuEvents.gameObject.SetActive(false);
   try{
    DontDestroyOnLoad(gameObject);SceneManager.sceneLoaded-=OnJourneyLoaded;SceneManager.sceneLoaded+=OnJourneyLoaded;
+   previousLoadingPriority=Application.backgroundLoadingPriority;changedLoadingPriority=true;Application.backgroundLoadingPriority=UnityEngine.ThreadPriority.High;
    operation=SceneManager.LoadSceneAsync(targetScene,LoadSceneMode.Single);
   }catch(Exception){SceneManager.sceneLoaded-=OnJourneyLoaded;}
-  if(operation==null){if(menuEvents)menuEvents.gameObject.SetActive(true);if(setup){setup.SetLoading(false);setup.ReportAdventureUnavailable();}adventureLoading=null;yield break;}
-  while(!operation.isDone)yield return null;
+  if(operation==null){RestoreLoadingPriority();if(menuEvents)menuEvents.gameObject.SetActive(true);if(setup){setup.SetLoading(false);setup.ReportAdventureUnavailable();}adventureLoading=null;yield break;}
+  var loadingLabel=setup && setup.loadingPage ? setup.loadingPage.transform.Find("A_loading") : null;
+  var loadingText=loadingLabel ? loadingLabel.GetComponent<TMP_Text>() : null;
+  while(!operation.isDone){
+   if(loadingText)loadingText.text=(setup?setup.Translate("loading"):"ENTERING THE JUNGLE...")+"\n"+Mathf.Clamp(Mathf.FloorToInt(operation.progress/.9f*99f),0,99)+"%";
+   yield return null;
+  }
   adventureLoading=null;
  }
 
  void OnJourneyLoaded(Scene scene,LoadSceneMode mode) {
+  RestoreLoadingPriority();
   var setup=GetComponent<RoyalAccountFlow>();if(setup)setup.SetLoading(false);
   SceneManager.sceneLoaded-=OnJourneyLoaded;
   var playMenu=GetComponent<RoyalPlayMenu>();if(playMenu)playMenu.HandleSceneLoaded(scene);
@@ -264,7 +273,7 @@ public class RoyalUI : MonoBehaviour {
   Destroy(gameObject);
  }
  void ReturnHome(){Show("Home");var bg=Find<RectTransform>("Atmosphere");if(bg)bg.gameObject.SetActive(true);}
- void OnDestroy(){SceneManager.sceneLoaded-=OnJourneyLoaded;if(paperFoldSound)Destroy(paperFoldSound);}
+ void OnDestroy(){RestoreLoadingPriority();SceneManager.sceneLoaded-=OnJourneyLoaded;if(paperFoldSound)Destroy(paperFoldSound);}
 }
 
 }

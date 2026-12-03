@@ -18,6 +18,7 @@ public static class AadthiControlsCatalog
         new Entry("CTRL + RUN","Slide while running","ஓடும்போது சறுக்கு","දුවන විට ලිස්සන්න"),
         new Entry("E","Draw / sheath katana","கட்டானாவை எடு / உறையிடு","කටානාව අදින්න / කොපුවට දමන්න"),
         new Entry("LEFT CLICK / J","Attack with drawn katana","கட்டானாவால் தாக்கு","කටානාවෙන් පහර දෙන්න"),
+        new Entry("HOLD LEFT CLICK + X","Aim lightning, then release left click (2 uses)","கிளிக்கைப் பிடித்து X அழுத்தி குறிவைத்து விடவும் (2 முறை)","ක්ලික් අල්ලා X ඔබා ඉලක්ක කර මුදා හරින්න (වාර 2)"),
         new Entry("V","Switch ancient blade after finding it","கண்டுபிடித்த பின் பழங்கால வாளுக்கு மாறு","සොයාගත් පසු පැරණි කඩුවට මාරු වන්න"),
         new Entry("F","Interact / read / use nearby objects","அருகிலுள்ள பொருளைப் பயன்படுத்து / படி","අසල ඇති දේ භාවිතා කරන්න / කියවන්න"),
         new Entry("K","Take torch / use temple key nearby","தீப்பந்தத்தை எடு / அருகில் கோவில் சாவியைப் பயன்படுத்து","පන්දම ගන්න / අසලදී දේවාල යතුර භාවිතා කරන්න"),
