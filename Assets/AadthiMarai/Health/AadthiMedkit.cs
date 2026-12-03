@@ -7,6 +7,7 @@ using UnityEngine.InputSystem;
 // One instance is attached to the hero when a bear drops a medkit.
 public sealed class AadthiMedkit : MonoBehaviour
 {
+    public const int MaximumCount=3;
     public int Count { get; private set; }
     public bool HasBridgeClue { get; private set; }
     JungleHealth health;
@@ -36,7 +37,7 @@ public sealed class AadthiMedkit : MonoBehaviour
 
     public void RestoreCheckpoint(int count,bool hasBridgeClue)
     {
-        Count=Mathf.Clamp(count,0,999);HasBridgeClue=hasBridgeClue;
+        Count=Mathf.Clamp(count,0,MaximumCount);HasBridgeClue=hasBridgeClue;
     }
     public static AadthiMedkitPickup DropFromBear(Transform bear, AadthiHeroMovement player)
         => DropFromEncounter(bear, player);
@@ -53,10 +54,11 @@ public sealed class AadthiMedkit : MonoBehaviour
 
     public void Collect()
     {
-        Count += 2;
+        int gained=Mathf.Min(2,MaximumCount-Count);
+        Count += gained;
         HasBridgeClue = true;
         clueUntil = 0f;
-        ShowMessage("2 மருத்துவப் பெட்டிகளும் பாலத்தின் பழங்காலக் குறிப்பும் சேகரிக்கப்பட்டன  •  C: குறிப்பு");
+        ShowMessage(gained>0 ? "Collected "+gained+" medkit"+(gained==1?"":"s")+" and the bridge clue  •  C: Read clue" : "Medkits full (3/3)  •  Bridge clue collected  •  C: Read clue");
     }
 
     public bool TryUse()
@@ -64,12 +66,12 @@ public sealed class AadthiMedkit : MonoBehaviour
         if (Count <= 0 || !health || health.IsDefeated || !hero || hero.IsDead) return false;
         if (health.CurrentHealth >= health.maximumHealth)
         {
-            ShowMessage("உடல்நலம் முழுமையாக உள்ளது  •  மருத்துவப் பெட்டி சேமிக்கப்பட்டது");
+            ShowMessage("Health is full  •  Medkit saved");
             return false;
         }
         if (!health.Heal(150f)) return false;
         Count--;
-        ShowMessage("மருத்துவப் பெட்டி பயன்படுத்தப்பட்டது  •  உடல்நலம் மீண்டது");
+        ShowMessage("Medkit used  •  Health restored");
         return true;
     }
 
@@ -107,7 +109,7 @@ public sealed class AadthiMedkit : MonoBehaviour
         GUI.Box(new Rect(Screen.width - width - rightInset, 18f, width, 55f), GUIContent.none);
         GUI.color = Color.white;
         var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 15, wordWrap = true };
-        string text = Time.unscaledTime < messageUntil ? message : "மருத்துவப் பெட்டி  " + Count + "    •    Q  சிகிச்சை";
+        string text = Time.unscaledTime < messageUntil ? message : "MEDKITS  " + Count + "/"+MaximumCount+"    •    Q  HEAL";
         AadthiTamilGUI.Label(new Rect(Screen.width - width - rightInset + 5f, 20f, width - 10f, 50f), text, 15);
         GUI.color = old;
     }

@@ -93,6 +93,8 @@ public sealed class RoyalCheckpointData {
  public Quaternion rotation;
  public float health;
  public int medkits;
+ public bool hasLightningUses;
+ public int lightningUses;
  public bool bridgeClue,outerGateSolved,hasKeyPosition,firstPuzzleSolved,muralPuzzleSolved,mountainFootCheckpoint,chapterOneComplete;
  public Vector3 keyPosition;
  public string mission;
@@ -158,6 +160,8 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
   if(pending!=null){
    if(health)health.RestoreCheckpointHealth(pending.health);
    var medkit=GetComponent<AadthiMedkit>();if(!medkit)medkit=gameObject.AddComponent<AadthiMedkit>();medkit.RestoreCheckpoint(pending.medkits,pending.bridgeClue);
+   var lightning=GetComponent<AadthiLightningPower>();if(!lightning)lightning=gameObject.AddComponent<AadthiLightningPower>();
+   if(pending.hasLightningUses)lightning.RestoreUses(pending.lightningUses);
    if(pending.outerGateSolved){var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();if(gate)gate.RestoreSolved();}
    if(firstPuzzleSolved)restoreRiverPending=true;
    if(pending.muralPuzzleSolved)restoreMuralPending=true;
@@ -174,6 +178,7 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
   RoyalAdventureSession.PendingLaunch=new RoyalAdventureLaunch(mode,playerId,gameObject.scene.name,snapshot);
  }
  public void MarkFirstPuzzleSolved(){if(firstPuzzleSolved)return;firstPuzzleSolved=true;savePending=true;}
+ public void MarkLightningUsed(){savePending=true;}
  public void MarkPuzzleSolved(){if(firstPuzzleSolved||mountainFootReached||ziplineReached)savePending=true;}
  public void MarkChapterComplete(){chapterComplete=true;MarkPuzzleSolved();}
  public void SaveBeforeExit(){if(savePending&&SaveIfSafe(true))savePending=false;}
@@ -197,9 +202,9 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
   if(!hero||hero.IsDead||(!allowMenu&&hero.UiInputBlocked)||!health||health.IsDefeated||!controller||!controller.enabled||!controller.isGrounded||!Finite(transform.position))return false;
   // Temporary runs retain a death checkpoint in memory, but never write a save.
   if(!ziplinePending&&((!firstPuzzleSolved&&!mountainFootReached&&!ziplineReached)||string.IsNullOrWhiteSpace(playerId)||RoyalAdventureSaveStore.IsTemporarySlot(playerId)))return false;
-  var medkit=GetComponent<AadthiMedkit>();var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();var mural=UnityEngine.Object.FindAnyObjectByType<AadthiClueMuralPuzzle>();
+  var medkit=GetComponent<AadthiMedkit>();var lightning=GetComponent<AadthiLightningPower>();var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();var mural=UnityEngine.Object.FindAnyObjectByType<AadthiClueMuralPuzzle>();
   var data=new RoyalCheckpointData{hasPosition=true,position=transform.position,rotation=transform.rotation,health=ziplinePending?Mathf.Max(health.CurrentHealth,health.maximumHealth*.5f):health.CurrentHealth,
-   medkits=medkit?medkit.Count:0,bridgeClue=medkit&&medkit.HasBridgeClue,outerGateSolved=gate&&gate.Solved,
+   medkits=medkit?medkit.Count:0,hasLightningUses=true,lightningUses=lightning?lightning.UsesRemaining:AadthiLightningPower.MaximumUses,bridgeClue=medkit&&medkit.HasBridgeClue,outerGateSolved=gate&&gate.Solved,
    mission=TempleGuardianMission.CaptureCheckpointProgress(),hasKeyPosition=TempleGuardianMission.CheckpointHasKeyPosition,keyPosition=TempleGuardianMission.CheckpointKeyPosition,firstPuzzleSolved=firstPuzzleSolved,muralPuzzleSolved=mural&&mural.Solved,mountainFootCheckpoint=mountainFootReached,chapterOneComplete=chapterComplete,
    ziplineCheckpoint=ziplineReached||ziplinePending};
   if(ziplinePending){

@@ -57,9 +57,11 @@ public sealed class MountainBoarEncounter : MonoBehaviour
         State=Phase.Guarding;Animate("Bear_Idle");
         if(hud)hud.alpha=0;
     }
-    public bool TakeKatanaHit(float amount)
+    public bool TakeKatanaHit(float amount) { return ApplyHit(amount,false); }
+    public bool TakeLightningHit() { return ApplyHit(maximumHealth*.5f,true); }
+    bool ApplyHit(float amount,bool lightning)
     {
-        if(IsDefeated || !player || player.IsDead || float.IsNaN(amount)||float.IsInfinity(amount)||amount<=0 || Time.time<nextHit) return false;
+        if(IsDefeated || !player || player.IsDead || float.IsNaN(amount)||float.IsInfinity(amount)||amount<=0 || (!lightning && Time.time<nextHit)) return false;
         CurrentHealth=Mathf.Max(0,CurrentHealth-amount);hitAt=Time.time;nextHit=Time.time+.24f;
         if(IsDefeated)
         {

@@ -78,21 +78,31 @@ Shader "Aadthi/Royal Menu Atmosphere"
                                                .002 * sin(t * .70 + uv.x * 11.0));
                 fixed4 painted = tex2D(_MainTex, clamp(uv + bend, .001, .999));
 
-                // Cross-faded moving samples make the water flow continuously,
-                // while the feathered masks keep the rocks around it stationary.
+                // Restrict the flow to cool, bright water within the painted falls.
+                // A small displacement keeps nearby rock edges from stretching.
                 float leftFall = region(uv, float2(.270, .585), float2(.036, .100));
                 float rightFall = region(uv, float2(.719, .475), float2(.028, .080));
                 float stream = region(uv, float2(.785, .230), float2(.105, .055));
-                float water = saturate(leftFall + rightFall + stream * .55);
+                float waterHue = smoothstep(-.01, .018, painted.b - painted.r);
+                float waterLight = smoothstep(.025, .10, max(painted.g, painted.b));
+                float water = saturate(leftFall + rightFall + stream * .85) * waterHue * waterLight;
                 if (water > .001)
                 {
-                    float phase = frac(t * .32);
+                    float phase = frac(t * .30);
                     float phase2 = frac(phase + .5);
                     float blend = abs(phase * 2.0 - 1.0);
-                    float drift = .0015 * sin(uv.y * 65.0 + t * 3.0);
-                    fixed4 a = tex2D(_MainTex, clamp(uv + float2(drift, phase * .055), .001, .999));
-                    fixed4 b = tex2D(_MainTex, clamp(uv + float2(drift, phase2 * .055), .001, .999));
-                    painted = lerp(painted, lerp(a, b, blend), water * .85);
+                    float drift = .00035 * sin(uv.y * 45.0 + t * 1.5);
+                    float2 flow = float2(drift + stream * .001, .014);
+                    fixed4 a = tex2D(_MainTex, clamp(uv + flow * (phase - .5), .001, .999));
+                    fixed4 b = tex2D(_MainTex, clamp(uv + flow * (phase2 - .5), .001, .999));
+                    painted = lerp(painted, lerp(a, b, blend), water * .45);
+
+                    // Moving highlights travel down the falls without shifting
+                    // their painted outlines or the rocks behind them.
+                    float fallWave = sin(uv.y * 105.0 + t * 4.2 + sin(uv.x * 90.0) * .35);
+                    float streamWave = sin(uv.y * 48.0 + uv.x * 65.0 + t * 3.0);
+                    float wave = lerp(fallWave, streamWave, saturate(stream));
+                    painted.rgb *= 1.0 + wave * water * .34;
                 }
 
                 // Clouds drift in one direction; the moon and temple stay fixed.

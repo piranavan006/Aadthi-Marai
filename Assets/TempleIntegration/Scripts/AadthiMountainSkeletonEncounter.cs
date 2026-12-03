@@ -202,16 +202,28 @@ public sealed class AadthiMountainBoulder : MonoBehaviour
         var dustShader=Shader.Find("Universal Render Pipeline/Particles/Unlit");
         if(dustShader)
         {
-            dustTexture=new Texture2D(32,32,TextureFormat.RGBA32,false);var colors=new Color[1024];
+            dustTexture=new Texture2D(32,32,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};var colors=new Color[1024];
             for(int y=0;y<32;y++)for(int x=0;x<32;x++){float dx=(x-15.5f)/15.5f,dy=(y-15.5f)/15.5f;float a=Mathf.Pow(Mathf.Clamp01(1f-Mathf.Sqrt(dx*dx+dy*dy)),1.5f);colors[y*32+x]=new Color(1f,1f,1f,a);}
             dustTexture.SetPixels(colors);dustTexture.Apply();dustMaterial=new Material(dustShader);
             if(dustMaterial.HasProperty("_BaseMap"))dustMaterial.SetTexture("_BaseMap",dustTexture);
+            if(dustMaterial.HasProperty("_MainTex"))dustMaterial.SetTexture("_MainTex",dustTexture);
+            if(dustMaterial.HasProperty("_BaseColor"))dustMaterial.SetColor("_BaseColor",Color.white);
             if(dustMaterial.HasProperty("_Surface"))dustMaterial.SetFloat("_Surface",1f);
             if(dustMaterial.HasProperty("_SrcBlend"))dustMaterial.SetFloat("_SrcBlend",(float)BlendMode.SrcAlpha);
             if(dustMaterial.HasProperty("_DstBlend"))dustMaterial.SetFloat("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
             if(dustMaterial.HasProperty("_ZWrite"))dustMaterial.SetFloat("_ZWrite",0f);
+            dustMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            dustMaterial.EnableKeyword("_ALPHABLEND_ON");
+            dustMaterial.DisableKeyword("_ALPHATEST_ON");
+            dustMaterial.SetOverrideTag("RenderType","Transparent");
             dustMaterial.renderQueue=3000;particles.GetComponent<ParticleSystemRenderer>().sharedMaterial=dustMaterial;
         }
+        else particles.GetComponent<ParticleSystemRenderer>().enabled=false;
+        // Fade each soft-edged puff instead of letting square billboards pop out.
+        var dustFade=particles.colorOverLifetime;dustFade.enabled=true;
+        var gradient=new Gradient();gradient.SetKeys(new[]{new GradientColorKey(Color.white,0f),new GradientColorKey(Color.white,1f)},
+            new[]{new GradientAlphaKey(0f,0f),new GradientAlphaKey(1f,.18f),new GradientAlphaKey(0f,1f)});
+        dustFade.color=gradient;
         particles.Play();Destroy(gameObject,20f);
     }
     Vector3 Ground(Vector3 p,out Vector3 normal)

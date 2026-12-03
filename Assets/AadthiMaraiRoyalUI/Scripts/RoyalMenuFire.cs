@@ -10,9 +10,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
  readonly List<Image> glows = new List<Image>();
  readonly List<float> strengths = new List<float>();
  readonly List<Image> embers = new List<Image>();
- readonly List<Image> mist = new List<Image>();
- Texture2D flameTexture, glowTexture, mistTexture;
- Sprite flameSprite, glowSprite, mistSprite;
+ Texture2D flameTexture, glowTexture;
+ Sprite flameSprite, glowSprite;
  Image backgroundImage;
  Material backgroundMaterial, previousBackgroundMaterial;
  Color32[] pixels;
@@ -86,16 +85,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
  }
 
  void CreateLoadingAtmosphere(RectTransform parent) {
-  mistTexture=new Texture2D(64,64,TextureFormat.RGBA32,false){name="Loading mist",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
-  for(int y=0;y<64;y++)for(int x=0;x<64;x++){
-   float dx=(x-31.5f)/31.5f,dy=(y-31.5f)/31.5f;
-   float fall=Mathf.Clamp01(1f-Mathf.Sqrt(dx*dx+dy*dy));mistTexture.SetPixel(x,y,new Color(.58f,.72f,.73f,fall*fall*.10f));
-  }
-  mistTexture.Apply();mistSprite=Sprite.Create(mistTexture,new Rect(0,0,64,64),new Vector2(.5f,.5f));
-  var layer=new GameObject("Loading drifting mist and embers",typeof(RectTransform)).GetComponent<RectTransform>();
+  var layer=new GameObject("Loading floating embers",typeof(RectTransform)).GetComponent<RectTransform>();
   layer.SetParent(parent,false);layer.anchorMin=Vector2.zero;layer.anchorMax=Vector2.one;layer.offsetMin=layer.offsetMax=Vector2.zero;layer.SetAsFirstSibling();
-  mist.Add(CreateImage("Drifting mist left",layer,new Vector2(.22f,.31f),new Vector2(440,150),mistSprite));
-  mist.Add(CreateImage("Drifting mist right",layer,new Vector2(.79f,.24f),new Vector2(380,130),mistSprite));
   for(int i=0;i<16;i++)embers.Add(CreateImage("Floating ember",layer,new Vector2(.12f,.2f),new Vector2(12,12),glowSprite));
  }
  void AddLight(RectTransform parent, Vector2 anchor, Vector2 size, Vector2 glowSize, float strength) {
@@ -115,10 +106,6 @@ public sealed class RoyalMenuFire : MonoBehaviour {
   float t = Time.unscaledTime;
   if (backgroundMaterial) backgroundMaterial.SetFloat("_MenuTime", t);
   if (t >= nextFrame) { nextFrame = t + 1f / 24f; AnimateFlame(t); }
-  for(int i=0;i<mist.Count;i++)if(mist[i]){
-   float x=(i==0?.22f:.79f)+Mathf.Sin(t*.22f+i*1.8f)*.025f;
-   var rect=mist[i].rectTransform;rect.anchorMin=rect.anchorMax=new Vector2(x,i==0?.31f:.24f);
-  }
   for(int i=0;i<embers.Count;i++)if(embers[i]){
    float age=Mathf.Repeat(t*(.035f+(i%4)*.006f)+i*.137f,1f);
    float x=(i%2==0?.08f:.82f)+(i%5)*.025f+Mathf.Sin(t*.8f+i)*.009f;
@@ -152,8 +139,8 @@ public sealed class RoyalMenuFire : MonoBehaviour {
  void OnDestroy() {
   if (backgroundImage && backgroundImage.material == backgroundMaterial) backgroundImage.material = previousBackgroundMaterial;
   if (backgroundMaterial) Destroy(backgroundMaterial);
-  if (flameSprite) Destroy(flameSprite); if (glowSprite) Destroy(glowSprite); if(mistSprite)Destroy(mistSprite);
-  if (flameTexture) Destroy(flameTexture); if (glowTexture) Destroy(glowTexture); if(mistTexture)Destroy(mistTexture);
+  if (flameSprite) Destroy(flameSprite); if (glowSprite) Destroy(glowSprite);
+  if (flameTexture) Destroy(flameTexture); if (glowTexture) Destroy(glowTexture);
  }
 }
 }

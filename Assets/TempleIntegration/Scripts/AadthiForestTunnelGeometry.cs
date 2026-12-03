@@ -178,6 +178,48 @@ public static class AadthiForestTunnelGeometry
             AddMesh(parent,(end==0?"East":"West")+" sealed side void "+sign,v,uv,triangles,material);
         }
     }
+    // Join each cut ramp edge to the intact forest ground using the actual
+    // floor vertices. A buried skirt closes the view underneath the joint.
+    static void JoinRampEdges(Transform parent, List<Station> path, List<Vector3> floorVertices,
+                              Material material, System.Func<float,float,float> groundHeight)
+    {
+        foreach(int end in new[]{0,1}) foreach(int side in new[]{-1,1})
+        {
+            var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+            bool previous=false;
+            for(int i=0;i<path.Count;i++)
+            {
+                var centre=path[i].p;
+                bool ramp=end==0 ? centre.x>=-338.5f : centre.x<=-382.5f;
+                if(!ramp){previous=false;continue;}
+                Vector3 edge=floorVertices[i*5+(side<0?0:4)];
+                Vector3 outward=Vector3.ProjectOnPlane(edge-centre,Vector3.up).normalized;
+                if(outward.sqrMagnitude<.5f){previous=false;continue;}
+                Vector3 inner=edge-outward*.18f;
+                inner.y=edge.y-.025f;
+                Vector3 outer=edge+outward*1.6f;
+                outer.y=Mathf.Max(inner.y-.05f,groundHeight(outer.x,outer.z)+.08f);
+                // Continue the inner face well below the walkable ramp, so a
+                // view from either bank cannot see the underside or sky.
+                Vector3 low=inner;low.y=Mathf.Min(-10.5f,inner.y-1f);
+                vertices.Add(low);vertices.Add(inner);vertices.Add(outer);
+                uv.Add(new Vector2(path[i].d*.24f,0f));
+                uv.Add(new Vector2(path[i].d*.24f,(inner.y-low.y)*.24f));
+                uv.Add(new Vector2(path[i].d*.24f,(inner.y-low.y+1.6f)*.24f));
+                if(previous)
+                {
+                    int a=vertices.Count-6,b=vertices.Count-3;
+                    triangles.AddRange(new[]{a,b,a+1,a+1,b,b+1,a+1,b+1,a+2,a+2,b+1,b+2});
+                }
+                previous=true;
+            }
+            if(triangles.Count==0)continue;
+            int count=vertices.Count,faces=triangles.Count;
+            vertices.AddRange(vertices.GetRange(0,count));uv.AddRange(uv.GetRange(0,count));
+            for(int i=0;i<faces;i+=3)triangles.AddRange(new[]{triangles[i]+count,triangles[i+2]+count,triangles[i+1]+count});
+            AddMesh(parent,(end==0?"East":"West")+" cave ramp grounded edge "+side,vertices,uv,triangles,material);
+        }
+    }
     // The old shell ended at the terrain cut, leaving a step and a hole at
     // the mouth. Extend its walkable floor across the forest edge, following
     // the actual surface height rather than floating above the low bank.
@@ -209,6 +251,37 @@ public static class AadthiForestTunnelGeometry
             }
         }
         AddMesh(parent,"West cave entrance continuous earth approach",v,uv,tri,material);
+    }
+    // Decorative hazards stay above the boulder's sweep and outside the refuge
+    // openings; none of these objects adds collision to the escape route.
+    static void BuildDangerDecor(Transform parent,List<Station> path,Material rock,Mesh[] rocks,AadthiCaveAtmosphere atmosphere)
+    {
+        var shadowStone=atmosphere.MakeStoneMaterial(rock);
+        var tooth=atmosphere.MakeStalactiteMesh();
+        for(int i=48;i<path.Count-40;i+=7)
+        {
+            if(Shelter(i)>.08f)continue;
+            var tangent=path[i+1].p-path[i-1].p;tangent.y=0;tangent.Normalize();
+            var across=Vector3.Cross(Vector3.up,tangent).normalized;
+            int sign=(i/7)%2==0?1:-1;
+            var objectRoot=new GameObject("Jagged ceiling rock");objectRoot.transform.SetParent(parent,false);
+            objectRoot.transform.position=path[i].p+across*(sign*2.45f)+Vector3.up*4.12f;
+            objectRoot.transform.rotation=Quaternion.Euler(0,(i*47)%360,(i%3-1)*4f);
+            objectRoot.transform.localScale=new Vector3(.28f+(i%3)*.04f,.62f+(i%4)*.10f,.24f+(i%4)*.035f);
+            objectRoot.AddComponent<MeshFilter>().sharedMesh=tooth;
+            objectRoot.AddComponent<MeshRenderer>().sharedMaterial=shadowStone;
+
+            if(rocks.Length==0 || i%2!=0)continue;
+            var mesh=rocks[(i/7)%rocks.Length];var size=mesh.bounds.size;
+            var debris=new GameObject("Cave wall rubble");debris.transform.SetParent(parent,false);
+            debris.transform.position=path[i].p+across*(sign*3.35f)+Vector3.up*.07f;
+            float width=.30f+(i%3)*.06f;
+            debris.transform.localScale=new Vector3(width/Mathf.Max(.001f,size.x),.18f/Mathf.Max(.001f,size.y),width/Mathf.Max(.001f,size.z));
+            debris.transform.rotation=Quaternion.Euler(0,(i*29)%360,0);
+            debris.AddComponent<MeshFilter>().sharedMesh=mesh;debris.AddComponent<MeshRenderer>().sharedMaterial=shadowStone;
+        }
+        foreach(int i in new[]{85,115,155,195})
+            if(i<path.Count)atmosphere.AddDust(path[i].p+Vector3.up*1.0f);
     }
     public static void Build(Transform parent, float entry, float exit, Material rock, Material floor, Material wood, System.Func<float,float,float> groundHeight)
     {
@@ -280,16 +353,19 @@ public static class AadthiForestTunnelGeometry
         for(int i=0;i<wallFaceCount;i+=3){wallT.Add(wallT[i]+wallVertexCount);wallT.Add(wallT[i+2]+wallVertexCount);wallT.Add(wallT[i+1]+wallVertexCount);}
         AddMesh(parent,"Natural tunnel walls and vaulted ceiling",wallV,wallUv,wallT,rock);
         AddMesh(parent,"Continuous sloping cave floor",floorV,floorUv,floorT,floor);
+        JoinRampEdges(parent,path,floorV,rock,groundHeight);
         BuildWestEntranceApron(parent,floor,groundHeight,floorV);
         BuildEntranceBanks(parent,path,rock,groundHeight);
         BuildSolidEntranceSides(parent,path,rock,groundHeight);
         SealSideVoids(parent,rock,groundHeight);
+        var atmosphere=parent.gameObject.AddComponent<AadthiCaveAtmosphere>();
         // Dim, local reflected light keeps the floor readable without turning the cave bright.
         for(int i=24;i<path.Count-15;i+=38) {
             var lightObj=new GameObject("Dim reflected cave light");lightObj.transform.SetParent(parent,false);
             lightObj.transform.position=path[i].p+Vector3.up*2.8f;
-            var light=lightObj.AddComponent<Light>();light.type=LightType.Point;light.range=11;light.intensity=1.25f;
-            light.color=new Color(.62f,.67f,.53f);light.shadows=LightShadows.None;
+            var light=lightObj.AddComponent<Light>();light.type=LightType.Point;light.range=11;light.intensity=.8f;
+            light.color=new Color(.54f,.56f,.50f);light.shadows=LightShadows.None;
+            atmosphere.TrackLight(light,.8f,i*.13f);
         }
         // Uneven roots hang above the route without blocking the character or camera.
         for(int i=38;i<path.Count-25;i+=13) {
@@ -302,6 +378,7 @@ public static class AadthiForestTunnelGeometry
         }
         // Reuse the project's scanned rock meshes for partly embedded wall outcrops.
         var caveRocks=Resources.LoadAll<Mesh>("ForestCave/MossRocks");
+        BuildDangerDecor(parent,path,rock,caveRocks,atmosphere);
         // Frame both entrances with irregular scanned rocks, keeping the full
         // tunnel and boulder clearance open between the two banks.
         if(caveRocks.Length>0) foreach(int index in new[]{7,18,29,231,242,253}) {
@@ -355,6 +432,94 @@ public static class AadthiForestTunnelGeometry
         }
         var eventRoot=new GameObject("Cave rolling boulder encounter");eventRoot.transform.SetParent(parent,false);
         eventRoot.AddComponent<AadthiCaveRollingBoulder>().Setup(path.ConvertAll(s=>s.p).ToArray(),rock);
+    }
+}
+
+// Local cave-only atmosphere; it owns its runtime assets and never changes global fog.
+public sealed class AadthiCaveAtmosphere : MonoBehaviour
+{
+    readonly List<Light> lights=new List<Light>();
+    readonly List<float> lightStrength=new List<float>(),lightPhase=new List<float>();
+    Material stoneMaterial,dustMaterial;
+    Texture2D dustTexture;
+    Mesh stalactite;
+
+    public void TrackLight(Light light,float strength,float phase)
+    {lights.Add(light);lightStrength.Add(strength);lightPhase.Add(phase);}
+    public Material MakeStoneMaterial(Material source)
+    {
+        stoneMaterial=new Material(source){name="Cave dark fractured rock",color=new Color(.44f,.43f,.39f)};
+        return stoneMaterial;
+    }
+    public Mesh MakeStalactiteMesh()
+    {
+        const int sides=7;
+        var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+        for(int ring=0;ring<3;ring++)
+        {
+            float y=ring==0?0f:ring==1?-.36f:-.72f;
+            float radius=ring==0?1f:ring==1?.72f:.35f;
+            for(int i=0;i<sides;i++)
+            {
+                float angle=i*Mathf.PI*2f/sides,uneven=1f+.15f*Mathf.Sin(i*4.1f+ring*1.7f);
+                vertices.Add(new Vector3(Mathf.Cos(angle)*radius*uneven,y,Mathf.Sin(angle)*radius*uneven));
+                uv.Add(new Vector2((float)i/sides,ring*.33f));
+            }
+        }
+        int tip=vertices.Count;vertices.Add(new Vector3(.1f,-1f,-.08f));uv.Add(new Vector2(.5f,1f));
+        for(int r=0;r<2;r++)for(int i=0;i<sides;i++)
+        {
+            int a=r*sides+i,b=r*sides+(i+1)%sides,c=a+sides,d=b+sides;
+            triangles.AddRange(new[]{a,b,c,b,d,c});
+        }
+        for(int i=0;i<sides;i++)triangles.AddRange(new[]{2*sides+i,2*sides+(i+1)%sides,tip});
+        stalactite=new Mesh{name="Fractured stalactite"};stalactite.SetVertices(vertices);stalactite.SetUVs(0,uv);stalactite.SetTriangles(triangles,0);
+        stalactite.RecalculateNormals();stalactite.RecalculateBounds();return stalactite;
+    }
+    public void AddDust(Vector3 position)
+    {
+        if(!dustMaterial)
+        {
+            var shader=Shader.Find("Sprites/Default");if(!shader)return;
+            const int n=64;dustTexture=new Texture2D(n,n,TextureFormat.RGBA32,false){name="Fine irregular cave dust",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+            var pixels=new Color[n*n];
+            for(int y=0;y<n;y++)for(int x=0;x<n;x++)
+            {
+                float dx=(x+.5f)/n*2f-1f,dy=(y+.5f)/n*2f-1f;
+                float edge=Mathf.Clamp01((1f-Mathf.Sqrt(dx*dx+dy*dy))*3f);
+                float grain=Mathf.PerlinNoise(x*.16f+2.3f,y*.16f+6.1f);
+                pixels[y*n+x]=new Color(1f,1f,1f,edge*edge*Mathf.Clamp01((grain-.25f)*1.7f));
+            }
+            dustTexture.SetPixels(pixels);dustTexture.Apply(false,true);
+            dustMaterial=new Material(shader){name="Fine cave dust",mainTexture=dustTexture};
+        }
+        var obj=new GameObject("Drifting cave dust");obj.transform.SetParent(transform,false);obj.transform.position=position;
+        var particles=obj.AddComponent<ParticleSystem>();
+        var main=particles.main;main.loop=true;main.simulationSpace=ParticleSystemSimulationSpace.World;
+        main.startLifetime=new ParticleSystem.MinMaxCurve(5f,8f);main.startSize=new ParticleSystem.MinMaxCurve(.035f,.105f);
+        main.startSpeed=0f;main.startColor=new Color(.62f,.55f,.43f,.22f);main.maxParticles=24;
+        var emission=particles.emission;emission.rateOverTime=2.5f;
+        var shape=particles.shape;shape.shapeType=ParticleSystemShapeType.Box;shape.scale=new Vector3(5f,1.2f,5f);
+        var drift=particles.velocityOverLifetime;drift.enabled=true;drift.space=ParticleSystemSimulationSpace.World;
+        drift.x=new ParticleSystem.MinMaxCurve(-.035f,.035f);drift.y=new ParticleSystem.MinMaxCurve(-.045f,-.015f);
+        drift.z=new ParticleSystem.MinMaxCurve(-.035f,.035f);
+        var colors=particles.colorOverLifetime;colors.enabled=true;
+        colors.color=new ParticleSystem.MinMaxGradient(new Gradient{
+            colorKeys=new[]{new GradientColorKey(Color.white,0f),new GradientColorKey(Color.white,1f)},
+            alphaKeys=new[]{new GradientAlphaKey(0f,0f),new GradientAlphaKey(1f,.25f),new GradientAlphaKey(0f,1f)}});
+        var renderer=obj.GetComponent<ParticleSystemRenderer>();renderer.sharedMaterial=dustMaterial;
+        renderer.shadowCastingMode=ShadowCastingMode.Off;renderer.receiveShadows=false;
+        particles.Play();
+    }
+    void Update()
+    {
+        for(int i=0;i<lights.Count;i++)if(lights[i])
+            lights[i].intensity=lightStrength[i]*(.97f+.03f*Mathf.Sin(Time.time*1.1f+lightPhase[i]));
+    }
+    void OnDestroy()
+    {
+        if(stoneMaterial)Destroy(stoneMaterial);if(dustMaterial)Destroy(dustMaterial);
+        if(dustTexture)Destroy(dustTexture);if(stalactite)Destroy(stalactite);
     }
 }
 

@@ -17,14 +17,21 @@ public sealed class AadthiForestRiver : MonoBehaviour
     readonly List<TerrainData> runtimeTerrains = new List<TerrainData>();
     readonly List<Mesh> runtimeMeshes = new List<Mesh>();
     readonly List<Transform> controls = new List<Transform>();
-    readonly int[] turns = { 2, 0, 3 };
-    readonly int[] solution = { 0, 1, 2 };
-    readonly float[] displayTurns = { 180f, 0f, 270f };
-    static readonly string[] Signs = { "நீர்", "மரம்", "பறவை", "சூரியன்" };
-    enum BridgePhase { Puzzle, Lowering, Open, Falling, Resetting }
+    // Each pull advances two or three linked sections through left, centre,
+    // right. All three must reach the centre to connect the bridge.
+    static readonly bool[,] Links = { {true,true,false}, {false,true,true}, {true,true,true} };
+    readonly int[] sectionPosition = { 2, 0, 1 };
+    readonly bool[] leverPulled = new bool[3];
+    readonly Transform[] sections = new Transform[3];
+    readonly Transform[] sectionLabels = new Transform[3];
+    enum BridgePhase { Puzzle, Open }
     BridgePhase phase;
     readonly List<Collider> deckColliders = new List<Collider>();
-    BoxCollider raisedBridgeBarrier;
+    AudioSource forestAmbience;
+    bool pulling, previousInputBlocked;
+    float pullWeight, promptUntil;
+    Transform activeLever;
+    Animator pullAnimator;
     Transform wheel, bridge;
     Material stone, wood, iron, gold, water;
     AadthiHeroMovement hero;
@@ -32,7 +39,7 @@ public sealed class AadthiForestRiver : MonoBehaviour
     JungleHealth health;
     AudioSource mechanismAudio, bridgeMotionAudio;
     AudioClip turnSound, bridgeSound, bridgeLoweringSound, bridgeLandingSound;
-    float bridgeAmount, nextHeroSearch, phaseTime, remainingSeconds;
+    float bridgeAmount, nextHeroSearch;
     int nearby = -1;
     GUIStyle prompt;
 
@@ -76,9 +83,10 @@ public sealed class AadthiForestRiver : MonoBehaviour
         CarveChannel();
         BuildRiver();
         BuildBridgeAndWheel();
-        // A raised or moving bridge must never lift the hero.
-        SetDeckCollision(false);
+        // Each section is a physical platform from the start.
+        SetDeckCollision(true);
         InstallMapOverlays();
+        StartCoroutine(StartForestAmbience());
         Physics.SyncTransforms();
     }
 
@@ -132,7 +140,12 @@ public sealed class AadthiForestRiver : MonoBehaviour
                 name != "Adjusted village lane paving" && name != "Collapsed weathered temple rubble" &&
                 name != "Collapsed old village rubble" && name != "Low thorn bramble - off the trail") continue;
             var p = item.position;
-            if (p.z > South && p.z < North && Mathf.Abs(p.x - RiverX(p.z)) < HalfWidth + .2f)
+            bool bush = name == "Jungle bush filling open forest floor" ||
+                        name == "Pathside bush - open walking lane" || name == "Low thorn bramble - off the trail";
+            // Keep the small lever landings clear without removing the nearby trees or village.
+            bool onLanding = bush && Mathf.Abs(p.z - CrossingZ) < 5f &&
+                             Mathf.Abs(p.x - RiverX(CrossingZ)) < 11.6f;
+            if (onLanding || (p.z > South && p.z < North && Mathf.Abs(p.x - RiverX(p.z)) < HalfWidth + .2f))
                 item.gameObject.SetActive(false);
         }
         // Fallen leaves are batched into large meshes spanning both land and
@@ -206,40 +219,45 @@ public sealed class AadthiForestRiver : MonoBehaviour
     void BuildBridgeAndWheel()
     {
         float x = RiverX(CrossingZ); float y = 1.15f;
-        // Fixed bridge pivot rests on the western bank. Deck lowers over the river.
-        bridge = Group("Counterweighted bridge hinge", transform, new Vector3(x - 7.3f, y + .2f, CrossingZ));
-        for (int i = 0; i < 23; i++)
+        // Three independently sliding sections replace the raised single deck.
+        bridge = Group("Sliding broken bridge", transform, new Vector3(x - 7.3f, y + .2f, CrossingZ));
+        const float span=4.9f;
+        for(int section=0;section<3;section++)
         {
-            var plank = Part("Weathered bridge plank", PrimitiveType.Cube, bridge, new Vector3(.32f + i * .64f, 0, 0), new Vector3(.60f, .22f, 3.1f), wood);
-            deckColliders.Add(plank.GetComponent<Collider>());
+            float offset=(sectionPosition[section]-1)*4.3f;
+            var segment=Group("Movable bridge section "+(char)('A'+section),bridge,new Vector3(section*span,0,offset));
+            sections[section]=segment;
+            for(int i=0;i<8;i++)
+            {
+                var plank=Part("Weathered bridge plank",PrimitiveType.Cube,segment,new Vector3((i+.5f)*span/8f,0,0),new Vector3(span/8f+.025f,.22f,3.1f),wood);
+                deckColliders.Add(plank.GetComponent<Collider>());
+            }
+            foreach(float z in new[]{-1.36f,1.36f})
+            {
+                var beam=Part("Bridge section support",PrimitiveType.Cube,segment,new Vector3(span*.5f,-.20f,z),new Vector3(span,.25f,.22f),wood);
+                deckColliders.Add(beam.GetComponent<Collider>());
+                Part("Bridge safety rail",PrimitiveType.Cube,segment,new Vector3(span*.5f,1.08f,z),new Vector3(span,.16f,.16f),wood,false);
+                Part("Bridge lower rail",PrimitiveType.Cube,segment,new Vector3(span*.5f,.54f,z),new Vector3(span,.14f,.14f),wood,false);
+                for(int post=0;post<3;post++)Part("Bridge rail post",PrimitiveType.Cube,segment,new Vector3(.15f+post*(span-.3f)/2f,.58f,z),new Vector3(.16f,1.16f,.16f),wood,false);
+                var guard=new GameObject("Bridge section side collision");guard.transform.SetParent(segment,false);
+                var box=guard.AddComponent<BoxCollider>();box.center=new Vector3(span*.5f,.72f,z);box.size=new Vector3(span,1.3f,.16f);deckColliders.Add(box);
+            }
+            var label=new GameObject("Bridge section letter "+(char)('A'+section)).transform;
+            label.SetParent(transform,false);sectionLabels[section]=label;
+            AadthiTamilGUI.WorldLabel(label,((char)('A'+section)).ToString(),Vector3.zero,Quaternion.identity,new Vector2(.48f,.24f),new Color(1f,.85f,.42f));
         }
-        foreach (float z in new[] { -1.36f, 1.36f })
-        {
-            var beam = Part("Bridge support beam", PrimitiveType.Cube, bridge, new Vector3(7.35f, -.20f, z), new Vector3(14.7f, .25f, .22f), wood);
-            deckColliders.Add(beam.GetComponent<Collider>());
-            // Full-length wooden crossbars with a continuous collision guard.
-            // The guard travels with the deck and is disabled as it falls.
-            Part("Bridge upper safety rail", PrimitiveType.Cube, bridge, new Vector3(7.35f, 1.08f, z), new Vector3(14.7f, .16f, .16f), wood, false);
-            Part("Bridge lower safety rail", PrimitiveType.Cube, bridge, new Vector3(7.35f, .54f, z), new Vector3(14.7f, .14f, .14f), wood, false);
-            for (int i = 0; i <= 7; i++)
-                Part("Bridge safety post", PrimitiveType.Cube, bridge, new Vector3(.18f + i * 2.05f, .58f, z), new Vector3(.16f, 1.16f, .16f), wood, false);
-            var guard = new GameObject("Bridge side safety collision");
-            guard.transform.SetParent(bridge, false);
-            var guardCollider = guard.AddComponent<BoxCollider>();
-            guardCollider.center = new Vector3(7.35f, .72f, z);
-            guardCollider.size = new Vector3(14.7f, 1.3f, .16f);
-            deckColliders.Add(guardCollider);
-        }
-        bridge.localRotation = Quaternion.Euler(0, 0, 76);
-        // The deck's moving colliders stay off while raised. A separate,
-        // stationary face stops the hero without lifting them with the deck.
-        var face = new GameObject("Raised bridge collision face");
-        face.transform.SetParent(transform, false);
-        face.transform.localPosition = new Vector3(x - 7.4f, y + 1.8f, CrossingZ);
-        raisedBridgeBarrier = face.AddComponent<BoxCollider>();
-        raisedBridgeBarrier.size = new Vector3(.25f, 3.6f, 3.1f);
         Part("West stone pier", PrimitiveType.Cube, transform, new Vector3(x - 7.3f, y - .3f, CrossingZ), new Vector3(1.4f, .65f, 4.2f), stone);
         Part("East stone pier", PrimitiveType.Cube, transform, new Vector3(x + 7.3f, y - .3f, CrossingZ), new Vector3(1.4f, .65f, 4.2f), stone);
+
+        // Small, level timber landings connect the bridge to the lever stations.
+        // Their top matches the pedestal bases so they remain walkable.
+        for(int side=0;side<2;side++)for(int plank=0;plank<8;plank++)
+        {
+            float px=x+(side==0?-9.2f:9.2f);
+            float pz=CrossingZ-3.94f+plank*1.125f;
+            Part("Bridge approach timber",PrimitiveType.Cube,transform,
+                new Vector3(px,y-.12f,pz),new Vector3(4.6f,.24f,1.14f),wood);
+        }
 
         wheel = Group("Water-driven wooden wheel", transform, new Vector3(x - 2.5f, 1.35f, CrossingZ - 6.1f));
         var axle = Part("Wheel hub", PrimitiveType.Cylinder, wheel, Vector3.zero, new Vector3(.42f, 1.6f, .42f), iron, false);
@@ -252,24 +270,23 @@ public sealed class AadthiForestRiver : MonoBehaviour
             var paddle = Part("Wheel paddle", PrimitiveType.Cube, wheel, new Vector3(0, Mathf.Cos(a) * 1.8f, Mathf.Sin(a) * 1.8f), new Vector3(1.5f, .20f, .52f), wood, false);
             paddle.transform.localRotation = Quaternion.Euler(a * Mathf.Rad2Deg, 0, 0);
         }
-        // The same mechanism can be operated from either bank after it resets.
-        for (int side = 0; side < 2; side++)
-        for (int i = 0; i < 3; i++)
+        // Matching numbered levers on both banks control the same sections.
+        for(int side=0;side<2;side++)for(int i=0;i<3;i++)
         {
-            // Each bank faces the other. Mirror the stone positions so that
-            // while facing the bridge the clue reads 1, 2, 3 from left to right.
-            float z = CrossingZ + (side == 0 ? 3f - i * 3f : -3f + i * 3f);
-            var root = Group("Stone flow control " + (i + 1), transform, new Vector3(x + (side == 0 ? -10.2f : 10.2f), y, z));
-            Part("Carved stone pedestal", PrimitiveType.Cube, root, new Vector3(0, .35f, 0), new Vector3(1.2f, .7f, 1.2f), stone);
-            Part("Fixed golden direction mark", PrimitiveType.Cube, root, new Vector3(0, .73f, .49f), new Vector3(.14f, .10f, .20f), gold, false);
-            var dial = Group("Turning carved stone", root, new Vector3(0, .83f, 0)); controls.Add(dial);
-            Part("Stone dial", PrimitiveType.Cylinder, dial, Vector3.zero, new Vector3(.86f, .12f, .86f), stone);
-            for (int glyph = 0; glyph < Signs.Length; glyph++)
-            {
-                float angle = -glyph * Mathf.PI * .5f;
-                AadthiTamilGUI.WorldLabel(dial, Signs[glyph], new Vector3(Mathf.Sin(angle) * .26f, .135f, Mathf.Cos(angle) * .26f), Quaternion.Euler(90f, 0f, 0f), new Vector2(.34f,.12f), new Color(1f,.82f,.42f));
-            }
-            dial.localRotation = Quaternion.Euler(0, displayTurns[i], 0);
+            float z=CrossingZ+(side==0?3f-i*3f:-3f+i*3f);
+            var root=Group("Bridge lever pedestal "+(i+1),transform,new Vector3(x+(side==0?-10.2f:10.2f),y,z));
+            Part("Carved stone pedestal",PrimitiveType.Cube,root,new Vector3(0,.35f,0),new Vector3(1.2f,.7f,1.2f),stone);
+            var lever=Group("Bridge lever "+(i+1),root,new Vector3(0,.74f,0));controls.Add(lever);
+            lever.localRotation=Quaternion.Euler(0,0,-28f);
+            Part("Lever arm",PrimitiveType.Cube,lever,new Vector3(0,.42f,0),new Vector3(.14f,.86f,.14f),iron,false);
+            Part("Lever grip",PrimitiveType.Sphere,lever,new Vector3(0,.91f,0),Vector3.one*.24f,gold,false);
+            // The number sits on the outside face of the pedestal. Its opaque
+            // backing hides the rear face, avoiding mirrored floating text.
+            float sign=side==0?-1f:1f;
+            Part("Lever number plate",PrimitiveType.Cube,root,new Vector3(sign*.615f,.39f,0),new Vector3(.03f,.38f,.40f),iron,false);
+            var label=Group("Lever number "+(i+1),root,new Vector3(sign*.634f,.39f,0));
+            AadthiTamilGUI.WorldLabel(label,(i+1).ToString(),Vector3.zero,Quaternion.identity,new Vector2(.30f,.30f),new Color(1f,.85f,.42f));
+            label.rotation=Quaternion.Euler(0,side==0?90f:-90f,0);
         }
         CreateRiverAudio(new Vector3(x - 5f, 1.6f, CrossingZ));
     }
@@ -352,73 +369,63 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if (hero || Time.time < nextHeroSearch) return;
         nextHeroSearch = Time.time + 1f; hero = FindAnyObjectByType<AadthiHeroMovement>();
         if (!hero) return; motor = hero.GetComponent<CharacterController>(); health = hero.GetComponent<JungleHealth>();
-        var bump = hero.GetComponent<AadthiRaisedBridgeBump>();
-        if (!bump) bump = hero.gameObject.AddComponent<AadthiRaisedBridgeBump>();
-        bump.Initialize(hero, raisedBridgeBarrier);
+
     }
     void Update()
     {
-        FindHero(); if (!hero || !motor || hero.IsDead) return;
-        for (int i = 0; i < controls.Count; i++)
+        FindHero();
+        if (!hero || !motor || hero.IsDead) { if(forestAmbience)forestAmbience.volume=0f; return; }
+        for(int i=0;i<controls.Count;i++)
         {
-            int dial = i % 3;
-            if (i < 3) displayTurns[dial] = Mathf.MoveTowardsAngle(displayTurns[dial], turns[dial] * 90f, Time.deltaTime * 160f);
-            controls[i].localRotation = Quaternion.Euler(0, displayTurns[dial], 0);
+            Quaternion target=Quaternion.Euler(0,0,leverPulled[i%3]?28f:-28f);
+            controls[i].localRotation=Quaternion.RotateTowards(controls[i].localRotation,target,Time.deltaTime*110f);
         }
-        if (phase == BridgePhase.Lowering)
+        bool settled=true;
+        for(int i=0;i<sections.Length;i++)
         {
-            bridgeAmount = Mathf.MoveTowards(bridgeAmount, 1f, Time.deltaTime / 4f);
-            bridge.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(76f, 0f, Mathf.SmoothStep(0, 1, bridgeAmount)));
-            wheel.Rotate(Vector3.right, 65f * Time.deltaTime, Space.Self);
-            if (bridgeAmount >= 1f)
+            var section=sections[i];if(!section)continue;
+            float target=(sectionPosition[i]-1)*4.3f;
+            Vector3 position=section.localPosition;position.z=Mathf.MoveTowards(position.z,target,Time.deltaTime*1.8f);section.localPosition=position;
+            if(Mathf.Abs(position.z-target)>.02f)settled=false;
+            var label=sectionLabels[i];var cam=Camera.main;
+            if(label)
             {
-                raisedBridgeBarrier.enabled = false; SetDeckCollision(true); phase = BridgePhase.Open; remainingSeconds = 15f;
-                if (bridgeMotionAudio && bridgeLandingSound) bridgeMotionAudio.PlayOneShot(bridgeLandingSound);
+                label.position=section.TransformPoint(new Vector3(2.45f,1.38f,0));
+                bool visible=phase==BridgePhase.Puzzle && cam && (cam.transform.position-label.position).sqrMagnitude<24f*24f && (cam.transform.position-label.position).sqrMagnitude>2f*2f;
+                if(label.gameObject.activeSelf!=visible)label.gameObject.SetActive(visible);
+                if(visible){var facing=label.position-cam.transform.position;facing.y=0;if(facing.sqrMagnitude>.001f)label.rotation=Quaternion.LookRotation(facing);}
             }
         }
-        else if (phase == BridgePhase.Open)
+        bridgeAmount=((sectionPosition[0]==1?1f:0f)+(sectionPosition[1]==1?1f:0f)+(sectionPosition[2]==1?1f:0f))/3f;
+        if(phase==BridgePhase.Puzzle && sectionPosition[0]==1 && sectionPosition[1]==1 && sectionPosition[2]==1 && settled && !pulling)
         {
-            wheel.Rotate(Vector3.right, 65f * Time.deltaTime, Space.Self);
-            remainingSeconds = Mathf.Max(0f, remainingSeconds - Time.deltaTime);
-            if (remainingSeconds <= 0f)
-            {
-                SetDeckCollision(false);
-                phase = BridgePhase.Falling; phaseTime = 0f;
-                AadthiEncounterAudio.Play(bridge.position,AadthiEncounterAudio.Cue.WoodBreak,.9f);
-            }
+            phase=BridgePhase.Open;nearby=-1;bridgeAmount=1f;
+            var checkpoint=hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>();
+            if(checkpoint)checkpoint.MarkFirstPuzzleSolved();
+            if(bridgeMotionAudio && bridgeLandingSound)bridgeMotionAudio.PlayOneShot(bridgeLandingSound);
         }
-        else if (phase == BridgePhase.Falling)
+        nearby=-1;float best=2.5f*2.5f;
+        // Keep the levers usable after solving, without moving the completed bridge.
+        if(!pulling && !hero.UiInputBlocked && !AadthiGameSettings.MenuVisible)
         {
-            phaseTime += Time.deltaTime;
-            bridge.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(0f, -82f, Mathf.SmoothStep(0f, 1f, phaseTime / 1.3f)));
-            if (phaseTime >= 1.3f) { phase = BridgePhase.Resetting; phaseTime = 0f; }
-        }
-        else if (phase == BridgePhase.Resetting)
-        {
-            phaseTime += Time.deltaTime;
-            bridge.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(-82f, 76f, Mathf.SmoothStep(0f, 1f, phaseTime / 4f)));
-            if (phaseTime >= 4f)
+            for(int i=0;i<controls.Count;i++)
             {
-                bridgeAmount = 0f; turns[0] = 2; turns[1] = 0; turns[2] = 3;
-                phase = BridgePhase.Puzzle;
-            }
-        }
-        // Don't create a barrier inside a hero standing at the hinge.
-        if (phase == BridgePhase.Puzzle && raisedBridgeBarrier && !raisedBridgeBarrier.enabled &&
-            !raisedBridgeBarrier.bounds.Intersects(motor.bounds)) raisedBridgeBarrier.enabled = true;
-        nearby = -1; float best = 2.5f * 2.5f;
-        if (phase == BridgePhase.Puzzle && !hero.UiInputBlocked)
-        {
-            for (int i = 0; i < controls.Count; i++)
-            {
-                float d = (hero.transform.position - controls[i].position).sqrMagnitude;
-                if (d < best) { nearby = i; best = d; }
+                float d=(hero.transform.position-controls[i].position).sqrMagnitude;
+                if(d<best){nearby=i;best=d;}
             }
 #if ENABLE_INPUT_SYSTEM
-            if (nearby >= 0 && Keyboard.current != null && Keyboard.current.pKey.wasPressedThisFrame) TurnStone(nearby);
+            if(nearby>=0 && Keyboard.current!=null && Keyboard.current.fKey.wasPressedThisFrame)TurnStone(nearby);
+#elif ENABLE_LEGACY_INPUT_MANAGER
+            if(nearby>=0 && Input.GetKeyDown(KeyCode.F))TurnStone(nearby);
 #endif
         }
         Vector3 p = hero.transform.position;
+        if(forestAmbience)
+        {
+            bool outdoors=p.y>-.5f && !(p.x>-320f && p.z>100f) && !hero.IsDead;
+            float volume=outdoors?.13f*Mathf.Clamp01(PlayerPrefs.GetFloat("AM.Royal.Effects",.8f)):0f;
+            forestAmbience.volume=Mathf.MoveTowards(forestAmbience.volume,volume,Time.unscaledDeltaTime*.08f);
+        }
         // A river fall is lethal immediately; use the existing death/restart
         // system and its impact path so recent damage cannot grant immunity.
         if (p.z > South && p.z < North && Mathf.Abs(p.x - RiverX(p.z)) < HalfWidth - .6f && p.y < Surface + .12f)
@@ -428,27 +435,113 @@ public sealed class AadthiForestRiver : MonoBehaviour
     }
     public void TurnStone(int i)
     {
-        if (phase != BridgePhase.Puzzle || i < 0 || i >= controls.Count) return;
-        int dial = i % 3;
-        turns[dial] = (turns[dial] + 1) % 4;
-        AadthiEncounterAudio.Play(controls[i].position,AadthiEncounterAudio.Cue.StoneTurn,.75f);
-        if (turns[0] == solution[0] && turns[1] == solution[1] && turns[2] == solution[2])
-        {
-            phase = BridgePhase.Lowering; nearby = -1;
-            var checkpoint=hero?hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>():null;
-            if(checkpoint)checkpoint.MarkFirstPuzzleSolved();
-            if (bridgeMotionAudio && bridgeLoweringSound) { bridgeMotionAudio.clip = bridgeLoweringSound; bridgeMotionAudio.Play(); }
-        }
+        if(pulling || i<0 || i>=controls.Count || !hero || hero.IsDead)return;
+        if(hero.IsKatanaDrawn || hero.IsKatanaBusy){promptUntil=Time.unscaledTime+3f;return;}
+        if(!motor || !motor.enabled || !(motor.isGrounded || hero.HasGroundSupport)){promptUntil=Time.unscaledTime+3f;return;}
+        StartCoroutine(PullLever(i));
     }
+    System.Collections.IEnumerator PullLever(int index)
+    {
+        pulling=true;activeLever=controls[index];previousInputBlocked=hero.UiInputBlocked;hero.UiInputBlocked=true;
+        var player=hero;var controller=motor;int lever=index%3;bool applied=false;
+        pullAnimator=player.animator;
+        if(!pullAnimator || !pullAnimator.isHuman)
+            foreach(var candidate in player.GetComponentsInChildren<Animator>(false))
+                if(candidate && candidate.isHuman){pullAnimator=candidate;break;}
+        Vector3 away=Vector3.ProjectOnPlane(player.transform.position-activeLever.position,Vector3.up);
+        if(away.sqrMagnitude<.01f)away=-player.transform.forward;
+        away.Normalize();
+        // Approach the side where the handle sticks out, keeping the capsule
+        // outside the pedestal so the hand can actually reach the grip.
+        Vector3 gripSide=Vector3.ProjectOnPlane(activeLever.TransformPoint(new Vector3(0,.91f,0))-activeLever.position,Vector3.up);
+        if(gripSide.sqrMagnitude<.01f)gripSide=away;
+        gripSide.Normalize();
+        try
+        {
+            float elapsed=0f;
+            while(elapsed<2.35f)
+            {
+                if(!player || player.IsDead || !activeLever || !controller || !controller.enabled)yield break;
+                elapsed+=Time.deltaTime;
+                float reach=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.35f,1.0f,elapsed));
+                float release=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(1.85f,2.35f,elapsed));
+                pullWeight=reach*(1f-release);
+                if(elapsed<1.2f)
+                {
+                    float turn=Vector3.SignedAngle(away,gripSide,Vector3.up);
+                    Vector3 direction=Quaternion.AngleAxis(turn*Mathf.SmoothStep(0f,1f,elapsed/1.0f),Vector3.up)*away;
+                    Vector3 target=activeLever.position+direction*1.05f;
+                    Vector3 step=Vector3.ProjectOnPlane(target-player.transform.position,Vector3.up);
+                    controller.Move(Vector3.ClampMagnitude(step,Time.deltaTime*2.8f));
+                }
+                Vector3 facing=Vector3.ProjectOnPlane(activeLever.position-player.transform.position,Vector3.up);
+                if(facing.sqrMagnitude>.001f)player.transform.rotation=Quaternion.RotateTowards(player.transform.rotation,Quaternion.LookRotation(facing),420f*Time.deltaTime);
+                if(!applied && elapsed>=1.05f)
+                {
+                    applied=true;leverPulled[lever]=!leverPulled[lever];
+                    if(phase==BridgePhase.Puzzle)
+                        for(int section=0;section<3;section++)if(Links[lever,section])sectionPosition[section]=(sectionPosition[section]+1)%3;
+                    AadthiEncounterAudio.Play(activeLever.position,AadthiEncounterAudio.Cue.StoneTurn,.75f);
+                    if(phase==BridgePhase.Puzzle && bridgeMotionAudio && bridgeLoweringSound){bridgeMotionAudio.Stop();bridgeMotionAudio.PlayOneShot(bridgeLoweringSound);}
+                }
+                yield return null;
+            }
+        }
+        finally {pullWeight=0f;activeLever=null;pullAnimator=null;pulling=false;if(player && !player.IsDead)player.UiInputBlocked=previousInputBlocked;}
+    }
+    void LateUpdate()
+    {
+        if(!pulling || pullWeight<=0f || !activeLever || !hero || hero.IsDead || !pullAnimator || !pullAnimator.isHuman)return;
+        var animator=pullAnimator;var hand=animator.GetBoneTransform(HumanBodyBones.RightHand);
+        if(!hand)return;
+        var grip=animator.GetComponent<AadthiKatanaGrip>();if(!grip)grip=animator.gameObject.AddComponent<AadthiKatanaGrip>();
+        Vector3 handle=activeLever.TransformPoint(new Vector3(0,.91f,0));
+        if(grip.Bind(animator))
+        {
+            for(int pass=0;pass<3;pass++)AimLeverArm(handle-(grip.Center-hand.position),pullWeight);
+            grip.Apply(pullWeight);
+        }
+        else AimLeverArm(handle,pullWeight);
+    }
+    void AimLeverArm(Vector3 target,float weight)
+    {
+        var anim=pullAnimator;var upper=anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+        var lower=anim.GetBoneTransform(HumanBodyBones.RightLowerArm);var hand=anim.GetBoneTransform(HumanBodyBones.RightHand);
+        if(!upper || !lower || !hand)return;
+        Vector3 shoulder=upper.position,to=target-shoulder;float l1=Vector3.Distance(shoulder,lower.position),l2=Vector3.Distance(lower.position,hand.position);
+        if(to.sqrMagnitude<.0001f || l1<.001f || l2<.001f)return;
+        float d=Mathf.Clamp(to.magnitude,.001f,Mathf.Max(.001f,l1+l2-.01f));Vector3 dir=to.normalized;
+        float along=(l1*l1-l2*l2+d*d)/(2f*d);float bend=Mathf.Sqrt(Mathf.Max(0f,l1*l1-along*along));
+        Vector3 hint=Vector3.ProjectOnPlane(-hero.transform.up*.6f+hero.transform.right*.55f,dir).normalized;
+        if(hint.sqrMagnitude<.001f)hint=Vector3.ProjectOnPlane(hero.transform.forward,dir).normalized;
+        Vector3 elbow=shoulder+dir*along+hint*bend;Vector3 current=lower.position-shoulder;
+        if(current.sqrMagnitude>.0001f)upper.rotation=Quaternion.Slerp(upper.rotation,Quaternion.FromToRotation(current,elbow-shoulder)*upper.rotation,weight);
+        current=hand.position-lower.position;
+        if(current.sqrMagnitude>.0001f)lower.rotation=Quaternion.Slerp(lower.rotation,Quaternion.FromToRotation(current,shoulder+dir*d-lower.position)*lower.rotation,weight);
+    }
+    System.Collections.IEnumerator StartForestAmbience()
+    {
+        yield return null;
+        var request=Resources.LoadAsync<AudioClip>("JungleAmbience/Forest_Ambience");yield return request;
+        var clip=request.asset as AudioClip;if(!clip)yield break;
+        var obj=new GameObject("Soft forest ambience");obj.transform.SetParent(transform,false);
+        forestAmbience=obj.AddComponent<AudioSource>();forestAmbience.clip=clip;forestAmbience.loop=true;
+        forestAmbience.spatialBlend=0f;forestAmbience.volume=0f;forestAmbience.Play();
+    }
+    void OnDisable(){if(pulling && hero && !hero.IsDead)hero.UiInputBlocked=previousInputBlocked;pulling=false;pullWeight=0f;activeLever=null;pullAnimator=null;}
     public bool RestoreFirstPuzzle()
     {
         if(!bridge)return false;
-        if(phase==BridgePhase.Puzzle){phase=BridgePhase.Lowering;nearby=-1;}
-        return true;
+        for(int i=0;i<3;i++)
+        {
+            sectionPosition[i]=1;leverPulled[i]=false;
+            if(sections[i]){var p=sections[i].localPosition;p.z=0f;sections[i].localPosition=p;}
+        }
+        phase=BridgePhase.Open;nearby=-1;bridgeAmount=1f;return true;
     }
-    public bool IsSolved => phase != BridgePhase.Puzzle;
+    public bool IsSolved => phase==BridgePhase.Open;
     public float BridgeProgress => bridgeAmount;
-    public float SecondsRemaining => phase == BridgePhase.Open ? remainingSeconds : 0f;
+    public float SecondsRemaining => 0f;
     void SetDeckCollision(bool enabled)
     {
         foreach (var col in deckColliders) if (col) col.enabled = enabled;
@@ -457,17 +550,18 @@ public sealed class AadthiForestRiver : MonoBehaviour
     {
         if (!hero || hero.IsDead) return;
         if (prompt == null) { prompt = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 16 }; prompt.normal.textColor = Color.white; }
-        if (phase == BridgePhase.Puzzle && nearby >= 0)
+        if(phase==BridgePhase.Puzzle && nearby>=0 && !AadthiGameSettings.MenuVisible)
         {
-            int dial = nearby % 3;
-            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 330, Screen.height * .70f, 660, 105),
-                "P  •  கல்லைத் திருப்பு " + (dial + 1) + "    [ " + Signs[turns[dial]] + " ]\n" +
-                "முதலாவதற்கு வேரில்லை; ஆனால் வேர்களுக்கு உணவளிக்கும். அடுத்தது மண்ணில் வளரும்.\nகடைசியானது மண்ணை விட்டுப் பறக்கும்; பகலைக் காப்பது வரிசையில் இல்லை.", 17);
+            string text=Time.unscaledTime<promptUntil?"வாளை உறையில் வைத்து, உறுதியான தரையில் நின்று நெம்புகோலை இழுக்கவும்.":
+                "[F] நெம்புகோல் "+(nearby%3+1)+" • மூன்று துண்டுகளையும் நடுவில் இணைக்கவும்\n"+
+                "1: A+B    •    2: B+C    •    3: A+B+C\n"+
+                "ஒவ்வொரு இழுப்பிலும் துண்டுகள் அடுத்த நிலைக்கு நகரும்.";
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height*.70f,660,100),text,17);
         }
-        else if (phase == BridgePhase.Open && Mathf.Abs(hero.transform.position.x - RiverX(CrossingZ)) < 25f && Mathf.Abs(hero.transform.position.z - CrossingZ) < 15f)
-            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "பாலத்தைக் கடக்கவும்  •  " + Mathf.CeilToInt(remainingSeconds) + " வினாடிகள்");
-        else if (phase == BridgePhase.Falling && Mathf.Abs(hero.transform.position.x - RiverX(CrossingZ)) < 25f)
-            AadthiTamilGUI.Box(new Rect(Screen.width * .5f - 180, Screen.height * .16f, 360, 42), "பாலம் விழுகிறது!");
+        else if(phase==BridgePhase.Open && nearby>=0 && !AadthiGameSettings.MenuVisible)
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-260,Screen.height*.70f,520,50),Time.unscaledTime<promptUntil?"வாளை உறையில் வைத்து உறுதியான தரையில் நிற்கவும்.":"[F] நெம்புகோலை இழுக்கவும் • பாலம் இணைக்கப்பட்டுள்ளது.");
+        else if(phase==BridgePhase.Open && Mathf.Abs(hero.transform.position.x-RiverX(CrossingZ))<25f && Mathf.Abs(hero.transform.position.z-CrossingZ)<15f)
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-180,Screen.height*.16f,360,42),"பாலம் இணைந்தது  •  கடந்து செல்லுங்கள்");
     }
     void OnDestroy() { foreach (var data in runtimeTerrains) if (data) Destroy(data); foreach (var mesh in runtimeMeshes) if (mesh) Destroy(mesh); if (bridgeLoweringSound) Destroy(bridgeLoweringSound); if (bridgeLandingSound) Destroy(bridgeLandingSound); }
 }

@@ -47,6 +47,37 @@ public sealed class AadthiFallingArch : MonoBehaviour
         if(!stoneMovement)rumble=CreateRumble();
         if(!stoneImpact)collapseSound=CreateCollapseSound();
         CacheArchStones();
+        GroundNightfallColumns();
+    }
+    void GroundNightfallColumns()
+    {
+        var terrainObject=GameObject.Find("Nightfall ruins terrain");
+        var terrain=terrainObject ? terrainObject.GetComponent<Terrain>() : null;
+        if(!terrain || !terrain.terrainData)return;
+
+        // The colonnade follows an embankment; the original flat plinths can
+        // overhang it. Extend matching stone below each plinth into the terrain.
+        foreach(var plinth in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if(plinth.name!="Ancient column stepped plinth" || !plinth.enabled)continue;
+            Bounds bounds=plinth.bounds;
+            if(bounds.center.x < -501f || bounds.center.x > -478f || Mathf.Abs(bounds.center.z-29f)>7f)continue;
+            float bottom=float.PositiveInfinity;
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)
+            {
+                Vector3 p=new Vector3(bounds.center.x+x*bounds.extents.x,0f,bounds.center.z+z*bounds.extents.z);
+                bottom=Mathf.Min(bottom,terrain.SampleHeight(p)+terrain.transform.position.y);
+            }
+            float top=bounds.min.y+.02f;
+            bottom-=.2f;
+            if(bottom>=top-.04f)continue;
+            var support=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            support.name="Grounded Nightfall column foundation";
+            support.transform.SetParent(transform,false);
+            support.transform.position=new Vector3(bounds.center.x,(top+bottom)*.5f,bounds.center.z);
+            support.transform.localScale=new Vector3(bounds.size.x,top-bottom,bounds.size.z);
+            support.GetComponent<Renderer>().sharedMaterial=plinth.sharedMaterial;
+        }
     }
     void CacheArchStones()
     {

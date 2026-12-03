@@ -56,8 +56,8 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     {
         if (movement.IsDead || movement.UiInputBlocked || movement.IsReactingToImpact || movement.IsZiplining) { Cancel(); return; }
 #if ENABLE_INPUT_SYSTEM
-        if ((Mouse.current!=null && Mouse.current.leftButton.wasPressedThisFrame)
-            || (Keyboard.current!=null && Keyboard.current.jKey.wasPressedThisFrame)) TryAttack();
+        if (!AadthiLightningPower.Aiming && ((Mouse.current!=null && Mouse.current.leftButton.wasPressedThisFrame)
+            || (Keyboard.current!=null && Keyboard.current.jKey.wasPressedThisFrame))) TryAttack();
 #endif
         if (!IsAttacking) return;
         float t=Progress;
@@ -121,6 +121,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
             if (!hit.collider.transform.IsChildOf(transform) && !hit.collider.transform.IsChildOf(enemy.transform)) return false;
         return true;
     }
+    public void CancelForLightning() { Cancel(); }
     void Cancel() { queuedAttack=false;IsAttacking=false;if(movement){movement.CombatAttackActive=false;if(layer>=0&&movement.animator)movement.animator.SetLayerWeight(layer,0);} }
     void OnDisable() { Cancel(); }
 

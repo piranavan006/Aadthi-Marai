@@ -70,6 +70,27 @@ public class AadthiFollowCamera : MonoBehaviour
     private static readonly float[] AvoidanceAngles = { 25f, -25f, 50f, -50f, 80f, -80f, 120f, -120f, 180f };
     private static readonly float[] ChamberAngles = { 25f, -25f, 50f, -50f, 80f, -80f };
     private static readonly float[] ChamberEmergencyAngles = { 110f, -110f, 145f, -145f, 180f };
+    private AadthiTempleDoor[] nearbyDoors;
+    private float nextDoorSearch;
+
+    bool NearTempleDoor(Vector3 position)
+    {
+        // Doors can be created after this camera, so refresh the small cache.
+        if(nearbyDoors==null || Time.time>=nextDoorSearch)
+        {
+            nearbyDoors=FindObjectsByType<AadthiTempleDoor>(FindObjectsSortMode.None);
+            nextDoorSearch=Time.time+2f;
+        }
+        foreach(var door in nearbyDoors)
+        {
+            if(!door || !door.isActiveAndEnabled)continue;
+            Vector3 local=door.transform.InverseTransformPoint(position);
+            Vector3 closest=new Vector3(Mathf.Clamp(local.x,-door.halfWidth,door.halfWidth),
+                                        Mathf.Clamp(local.y,0f,door.height),0f);
+            if((door.transform.TransformPoint(closest)-position).sqrMagnitude<30.25f)return true;
+        }
+        return false;
+    }
 
     float ClearDistance(Vector3 focus, Quaternion rotation)
     {
@@ -97,7 +118,8 @@ public class AadthiFollowCamera : MonoBehaviour
         float halfWidth=halfHeight*viewCamera.aspect;
         // Cover the near-plane corners, which otherwise clip through a door
         // even when the camera's centre is outside its collider.
-        return Mathf.Max(collisionRadius,Mathf.Sqrt(halfHeight*halfHeight+halfWidth*halfWidth));
+        float near=viewCamera.nearClipPlane;
+        return Mathf.Max(collisionRadius,Mathf.Sqrt(near*near+halfHeight*halfHeight+halfWidth*halfWidth));
     }
 
     bool CameraOverlapsGeometry(Vector3 position)
@@ -206,7 +228,7 @@ public class AadthiFollowCamera : MonoBehaviour
         if (Cursor.lockState != CursorLockMode.Locked)
         {
             if (ownsCursor) ReleaseCursor();
-            if (click && !(UnityEngine.EventSystems.EventSystem.current && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()))
+            if (click && !AadthiLightningPower.Aiming && !(UnityEngine.EventSystems.EventSystem.current && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()))
             {
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
@@ -273,7 +295,8 @@ public class AadthiFollowCamera : MonoBehaviour
         bool inClueChamber = AadthiClueChamberDoor.ContainsPoint(heroPosition) ||
             (heroPosition.x>-117f && heroPosition.x<-91f && Mathf.Abs(heroPosition.z-515.5f)<11.2f && heroPosition.y>-.5f && heroPosition.y<7.4f);
         chamberAvoidance=0f;hasChamberViewYaw=false;
-        if (visibleDistance < bodyClearance && !inClueChamber)
+        bool nearDoor=NearTempleDoor(focus);
+        if (visibleDistance < bodyClearance && !inClueChamber && !nearDoor)
         {
             // Try another view around the hero before moving inside them.
             float best = visibleDistance;
@@ -289,7 +312,6 @@ public class AadthiFollowCamera : MonoBehaviour
         if(visibleDistance<currentDistance){currentDistance=visibleDistance;distanceVelocity=0;}
         else currentDistance=Mathf.SmoothDamp(currentDistance,visibleDistance,ref distanceVelocity,
                                               obstructionReturnTime,Mathf.Infinity,dt);
-        if (visibleDistance >= bodyClearance) currentDistance = Mathf.Max(bodyClearance, currentDistance);
         Vector3 backwards = -(rotation * Vector3.forward);
         Vector3 destination=smoothedFocus + backwards * currentDistance;
         if(CameraOverlapsGeometry(destination))
@@ -305,7 +327,7 @@ public class AadthiFollowCamera : MonoBehaviour
             }
         }
         // If completely enclosed, don't render the inside of the character.
-        HideHeroForCloseCamera(currentDistance < 1.1f);
+        HideHeroForCloseCamera(heroHiddenForCamera ? currentDistance < 1.35f : currentDistance < 1.1f);
         transform.SetPositionAndRotation(destination, rotation);
     }
 
