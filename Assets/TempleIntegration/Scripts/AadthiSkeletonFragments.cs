@@ -70,7 +70,9 @@ public static class AadthiSkeletonFragments
                 var baked=new Mesh();
                 try
                 {
-                    skin.BakeMesh(baked);
+                    // The baked vertices are transformed to world space below;
+                    // compensate for the renderer scale so it is applied only once.
+                    skin.BakeMesh(baked, true);
                     var vertices=baked.vertices;var normals=baked.normals;var uv=baked.uv;
                     if(vertices.Length!=weights.Length)return false;
                     int[] groups=new int[vertices.Length];

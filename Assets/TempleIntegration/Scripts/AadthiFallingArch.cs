@@ -17,9 +17,11 @@ public sealed class AadthiFallingArch : MonoBehaviour
     AudioClip rumble, collapseSound, stoneImpact, stoneMovement;
     readonly AudioSource[] archSounds=new AudioSource[3];
     readonly float[] nextImpactSound=new float[3];
-    Material dustMaterial; Texture2D dustTexture;
+    Material dustMaterial, rubbleMaterial; Texture2D dustTexture;
     readonly Mesh[] rockMeshes=new Mesh[4];
     readonly List<Collider> looseRocks=new List<Collider>();
+    readonly List<Collider> rubbleObstacles=new List<Collider>();
+    readonly List<Collider>[] archPiers={new List<Collider>(),new List<Collider>(),new List<Collider>()};
     Vector3 previousHeroPosition;bool haveHeroPosition;float approachSpeed;
     float warningUntil,nextArchScan;
     public bool HasTriggered(int index)=>index>=0 && index<triggered.Length && triggered[index];
@@ -152,6 +154,11 @@ public sealed class AadthiFallingArch : MonoBehaviour
         if(audioSource && stoneImpact)audioSource.PlayOneShot(stoneImpact,.8f);
         else if(audioSource && collapseSound)audioSource.PlayOneShot(collapseSound,.8f);
         // Let the top thirteen stones fall, keeping the pillars and lower arch ends intact.
+        // Fragments must not come to rest on the decorative masonry above the path.
+        archPiers[index].Clear();
+        foreach(var pier in FindObjectsByType<Collider>(FindObjectsSortMode.None))
+            if(pier.name=="Cracked arch pier masonry" && Mathf.Abs(pier.transform.position.x-ArchX[index])<4f && Mathf.Abs(pier.transform.position.z-ArchZ)<6f)
+                archPiers[index].Add(pier);
         var falling=new List<Transform>();
         foreach(var stone in stones)if(stone && Mathf.Abs(stone.position.z-ArchZ)<3.15f)falling.Add(stone);
         for(int i=0;i<falling.Count;i++)
@@ -166,47 +173,92 @@ public sealed class AadthiFallingArch : MonoBehaviour
         yield return new WaitForSeconds(.65f);
         EmitDust(new Vector3(ArchX[index],crown.y-5.5f,ArchZ),40,2.1f);
     }
-    // Replace the construction blocks with small, angular fragments as they break.
+    // Split each masonry block into worn, uneven pieces as it falls.
     void SpawnRock(Transform stone,Material material,int archIndex,int order,int half)
     {
         int variant=(order*2+half)%rockMeshes.Length;
         if(!rockMeshes[variant])rockMeshes[variant]=CreateRockMesh(variant);
         var rock=new GameObject("Falling broken arch fragment");
+        SceneManager.MoveGameObjectToScene(rock,gameObject.scene);
         rock.transform.position=stone.TransformPoint(new Vector3(half==0?-.24f:.24f,0,0));
         rock.transform.rotation=stone.rotation*Quaternion.Euler(half==0?8f:-10f,0,0);
         rock.transform.localScale=Vector3.Scale(stone.lossyScale,new Vector3(.56f,.98f,.98f));
         rock.AddComponent<MeshFilter>().sharedMesh=rockMeshes[variant];
-        rock.AddComponent<MeshRenderer>().sharedMaterial=material;
+        if(!rubbleMaterial && material)
+        {
+            // Keep exactly the same colour and texture as the intact arch and pillars.
+            rubbleMaterial=new Material(material){name="Matte matching arch stone"};
+            if(rubbleMaterial.HasProperty("_Smoothness"))rubbleMaterial.SetFloat("_Smoothness",0f);
+            if(rubbleMaterial.HasProperty("_Metallic"))rubbleMaterial.SetFloat("_Metallic",0f);
+            if(rubbleMaterial.HasProperty("_SpecularHighlights"))rubbleMaterial.SetFloat("_SpecularHighlights",0f);
+            if(rubbleMaterial.HasProperty("_EnvironmentReflections"))rubbleMaterial.SetFloat("_EnvironmentReflections",0f);
+            if(rubbleMaterial.HasProperty("_EmissionColor"))rubbleMaterial.SetColor("_EmissionColor",Color.black);
+            rubbleMaterial.DisableKeyword("_EMISSION");
+            rubbleMaterial.DisableKeyword("_METALLICSPECGLOSSMAP");
+            rubbleMaterial.DisableKeyword("_NORMALMAP");
+            rubbleMaterial.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+            rubbleMaterial.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+        }
+        rock.AddComponent<MeshRenderer>().sharedMaterial=rubbleMaterial?rubbleMaterial:material;
         var collider=rock.AddComponent<MeshCollider>();collider.sharedMesh=rockMeshes[variant];collider.convex=true;
         foreach(var other in looseRocks)if(other)Physics.IgnoreCollision(collider,other,true);
+        foreach(var other in rubbleObstacles)if(other)Physics.IgnoreCollision(collider,other,true);
+        foreach(var pier in archPiers[archIndex])if(pier && pier.enabled && pier.gameObject.activeInHierarchy)Physics.IgnoreCollision(collider,pier,true);
+        // The surviving arch ends must not hold broken pieces in midair.
+        foreach(var block in arches[archIndex])if(block){var archCollider=block.GetComponent<Collider>();if(archCollider && archCollider.enabled && archCollider.gameObject.activeInHierarchy)Physics.IgnoreCollision(collider,archCollider,true);}
         looseRocks.Add(collider);
         var playerCollider=hero?hero.GetComponent<CharacterController>():null;
         if(playerCollider)Physics.IgnoreCollision(collider,playerCollider,true);
         var body=rock.AddComponent<Rigidbody>();body.mass=4f;body.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+        Vector3 inward=new Vector3(0f,0f,ArchZ-rock.transform.position.z);
+        body.linearVelocity=inward.normalized*.65f+Vector3.down*.15f;
         body.AddTorque(new Vector3((order%3-1)*.4f,half==0?.5f:-.5f,((order+1)%3-1)*.35f),ForceMode.Impulse);
         var piece=rock.AddComponent<AadthiFallingArchPiece>();piece.Initialize(this,body,hero,archIndex);
     }
     static Mesh CreateRockMesh(int seed)
     {
-        var random=new System.Random(812+seed*71);var points=new Vector3[8];
-        points[0]=new Vector3(-.48f,((float)random.NextDouble()-.5f)*.12f,0);
-        points[1]=new Vector3(.48f,((float)random.NextDouble()-.5f)*.12f,0);
-        for(int i=0;i<6;i++)
+        var random=new System.Random(812+seed*71);
+        var ring=new Vector2[]{new Vector2(-.48f,-.32f),new Vector2(-.32f,-.48f),
+            new Vector2(.32f,-.48f),new Vector2(.48f,-.32f),new Vector2(.48f,.32f),
+            new Vector2(.32f,.48f),new Vector2(-.32f,.48f),new Vector2(-.48f,.32f)};
+        var points=new Vector3[3,8];
+        for(int level=0;level<3;level++)for(int i=0;i<8;i++)
         {
-            float angle=i*Mathf.PI/3f,radius=.43f+(float)random.NextDouble()*.07f;
-            points[i+2]=new Vector3(((float)random.NextDouble()-.5f)*.12f,Mathf.Cos(angle)*radius,Mathf.Sin(angle)*radius);
+            float inset=level==1?1f:.88f;
+            float jitterX=((float)random.NextDouble()-.5f)*.055f;
+            float jitterZ=((float)random.NextDouble()-.5f)*.055f;
+            float y=level==0?-.46f:level==1?((float)random.NextDouble()-.5f)*.10f:.46f;
+            points[level,i]=new Vector3(ring[i].x*inset+jitterX,y,ring[i].y*inset+jitterZ);
         }
-        var vertices=new Vector3[36];var triangles=new int[36];var uv=new Vector2[36];int n=0;
-        for(int i=0;i<6;i++)for(int end=0;end<2;end++)
+        var vertices=new List<Vector3>();var triangles=new List<int>();var uv=new List<Vector2>();
+        void Face(Vector3 a,Vector3 b,Vector3 c)
         {
-            Vector3 a=points[end],b=points[2+i],c=points[2+(i+1)%6];
-            if(Vector3.Dot(Vector3.Cross(b-a,c-a),(a+b+c)/3f)<0){var swap=b;b=c;c=swap;}
-            vertices[n]=a;vertices[n+1]=b;vertices[n+2]=c;
-            uv[n]=new Vector2(0,0);uv[n+1]=new Vector2(1,0);uv[n+2]=new Vector2(.5f,1);
-            triangles[n]=n;triangles[n+1]=n+1;triangles[n+2]=n+2;n+=3;
+            Vector3 normal=Vector3.Cross(b-a,c-a);
+            if(Vector3.Dot(normal,(a+b+c)/3f)<0f){var swap=b;b=c;c=swap;normal=-normal;}
+            int first=vertices.Count;vertices.Add(a);vertices.Add(b);vertices.Add(c);
+            Vector3 abs=new Vector3(Mathf.Abs(normal.x),Mathf.Abs(normal.y),Mathf.Abs(normal.z));
+            foreach(var p in new[]{a,b,c})uv.Add(abs.y>=abs.x && abs.y>=abs.z?new Vector2(p.x+.5f,p.z+.5f):abs.x>=abs.z?new Vector2(p.z+.5f,p.y+.5f):new Vector2(p.x+.5f,p.y+.5f));
+            triangles.Add(first);triangles.Add(first+1);triangles.Add(first+2);
         }
-        var mesh=new Mesh{name="Fractured stone "+seed};mesh.vertices=vertices;mesh.triangles=triangles;mesh.uv=uv;
+        for(int i=0;i<8;i++)
+        {
+            int next=(i+1)%8;
+            Face(new Vector3(0,-.46f,0),points[0,i],points[0,next]);
+            Face(new Vector3(0,.46f,0),points[2,i],points[2,next]);
+            for(int level=0;level<2;level++)
+            {
+                Face(points[level,i],points[level+1,i],points[level,next]);
+                Face(points[level,next],points[level+1,i],points[level+1,next]);
+            }
+        }
+        var mesh=new Mesh{name="Weathered fractured masonry "+seed};mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);mesh.SetUVs(0,uv);
         mesh.RecalculateNormals();mesh.RecalculateBounds();return mesh;
+    }
+    public void RegisterRubbleObstacle(Collider obstacle)
+    {
+        if(!obstacle)return;
+        foreach(var rock in looseRocks)if(rock)Physics.IgnoreCollision(rock,obstacle,true);
+        if(!rubbleObstacles.Contains(obstacle))rubbleObstacles.Add(obstacle);
     }
     public void OnStoneLanded(int index,float speed)
     {
@@ -291,7 +343,7 @@ public sealed class AadthiFallingArch : MonoBehaviour
         var shape=ps.shape;shape.shapeType=ParticleSystemShapeType.Sphere;shape.radius=.7f;
         go.GetComponent<ParticleSystemRenderer>().sharedMaterial=dustMaterial;go.SetActive(true);ps.Play();Destroy(go,2.5f);
     }
-    void OnDestroy(){if(rumble)Destroy(rumble);if(collapseSound)Destroy(collapseSound);if(dustMaterial)Destroy(dustMaterial);if(dustTexture)Destroy(dustTexture);foreach(var mesh in rockMeshes)if(mesh)Destroy(mesh);}
+    void OnDestroy(){if(rumble)Destroy(rumble);if(collapseSound)Destroy(collapseSound);if(dustMaterial)Destroy(dustMaterial);if(rubbleMaterial)Destroy(rubbleMaterial);if(dustTexture)Destroy(dustTexture);foreach(var mesh in rockMeshes)if(mesh)Destroy(mesh);}
 }
 
 // Swept bounds detect a falling block crossing the character even if it moves
@@ -320,7 +372,10 @@ public sealed class AadthiFallingArchPiece : MonoBehaviour
         previous=current;
         // Wait until the hero is clear before making the settled stone solid, avoiding overlap and sudden pushes.
         if(landed && settledObstacle && !settledObstacle.enabled && player && player.enabled && !obstacleBounds.Intersects(player.bounds))
+        {
             settledObstacle.enabled=true;
+            if(owner)owner.RegisterRubbleObstacle(settledObstacle);
+        }
     }
     void OnCollisionEnter(Collision collision)
     {
@@ -338,6 +393,7 @@ public sealed class AadthiFallingArchPiece : MonoBehaviour
             // The jagged mesh is easy for a controller to auto-step over; an upright
             // collider fitted inside its visible bounds makes the rubble jumpable.
             var bounds=piece.bounds;var obstacle=new GameObject("Settled arch rubble obstacle");
+            SceneManager.MoveGameObjectToScene(obstacle,gameObject.scene);
             obstacle.transform.position=bounds.center;
             settledObstacle=obstacle.AddComponent<BoxCollider>();
             settledObstacle.size=Vector3.Scale(bounds.size,new Vector3(.8f,.96f,.8f));

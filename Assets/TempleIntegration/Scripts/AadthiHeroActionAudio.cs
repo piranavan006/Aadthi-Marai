@@ -32,7 +32,9 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         footstepSource.playOnAwake=false; footstepSource.spatialBlend=0f; footstepSource.volume=1f;
         swingSource=gameObject.AddComponent<AudioSource>();
         swingSource.playOnAwake=false; swingSource.spatialBlend=0f; swingSource.volume=1f;
-        footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
+        // Natural dirt, leaves and gravel one-shots, triggered by the animated feet.
+        footsteps=Resources.LoadAll<AudioClip>("HeroFootstepsNatural");
+        if(footsteps==null || footsteps.Length==0)footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
         // Short recorded swishes: no metallic collision is played on a miss.
         swordSwings=Resources.LoadAll<AudioClip>("KatanaSwings");
         step=MakeEffect("Footstep fallback",0);
@@ -112,8 +114,9 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
             if (footsteps.Length > 1 && index==lastClip) index=(index+1)%footsteps.Length;
             lastClip=index; clip=footsteps[index];
         }
-        footstepSource.pitch=Random.Range(.96f,1.04f);
-        footstepSource.PlayOneShot(clip,speed>3.5f ? 1f : .78f);
+        bool running=speed>3.5f;
+        footstepSource.pitch=running ? Random.Range(1.04f,1.11f) : Random.Range(.96f,1.03f);
+        footstepSource.PlayOneShot(clip,running ? .88f : .68f);
         StepsPlayed++;
     }
     void PlayHurt()

@@ -48,7 +48,7 @@ public static class AadthiForestTunnelGeometry
                 {
                     var bottom=p+across*(side*3.42f)+Vector3.down*.12f;
                     var top=p+across*(side*4.6f);
-                    top.y=Mathf.Max(p.y-.08f,groundHeight(top.x,top.z)+.12f);
+                    top.y=Mathf.Max(p.y-.08f,groundHeight(top.x,top.z)+(end==1?-.08f:.12f));
                     vertices.Add(bottom);vertices.Add(top);
                     uv.Add(new Vector2(path[i].d*.26f,0));uv.Add(new Vector2(path[i].d*.26f,(top.y-bottom.y)*.26f+1));
                 }
@@ -82,7 +82,7 @@ public static class AadthiForestTunnelGeometry
                 tangent.y=0;tangent.Normalize();var across=Vector3.Cross(Vector3.up,tangent).normalized;
                 for(int side=-1;side<=1;side+=2){
                     var bottom=p+across*(side*3.42f)+Vector3.down*.12f;var top=bottom;
-                    top.y=Mathf.Max(bottom.y+.3f,groundHeight(top.x,top.z)+2.6f);
+                    top.y=Mathf.Max(bottom.y+.3f,groundHeight(top.x,top.z)+(end==1?-.08f:2.6f));
                     vertices.Add(bottom);vertices.Add(top);
                     uv.Add(new Vector2(path[i].d*.26f,0));uv.Add(new Vector2(path[i].d*.26f,(top.y-bottom.y)*.26f));
                 }
@@ -128,8 +128,8 @@ public static class AadthiForestTunnelGeometry
                 tangent.y=0;tangent.Normalize();
                 var across=Vector3.Cross(Vector3.up,tangent).normalized*sign;
                 var inner=p+across*3.50f;var outer=p+across*8.0f;
-                float innerTop=Mathf.Max(p.y+2f,groundHeight(inner.x,inner.z)+1.15f);
-                float outerTop=Mathf.Max(p.y+.15f,groundHeight(outer.x,outer.z)+.15f);
+                float innerTop=end==1 ? Mathf.Max(p.y+.15f,groundHeight(inner.x,inner.z)-.12f) : Mathf.Max(p.y+2f,groundHeight(inner.x,inner.z)+1.15f);
+                float outerTop=end==1 ? Mathf.Max(p.y+.15f,groundHeight(outer.x,outer.z)-.12f) : Mathf.Max(p.y+.15f,groundHeight(outer.x,outer.z)+.15f);
                 float bottom=Mathf.Min(p.y-1.2f,Mathf.Min(innerTop,outerTop)-1.2f);
                 vertices.Add(new Vector3(inner.x,bottom,inner.z));
                 vertices.Add(new Vector3(inner.x,innerTop,inner.z));
@@ -165,7 +165,7 @@ public static class AadthiForestTunnelGeometry
             {
                 float x=Mathf.Lerp(start,finish,i/(float)(samples-1));
                 float z0=25f+sign*inner,z1=25f+sign*outer;
-                float near=Mathf.Max(-6f,groundHeight(x,z0)+.55f),far=Mathf.Max(-6f,groundHeight(x,z1)+.20f);
+                float near=Mathf.Max(-6f,groundHeight(x,z0)+(end==1?-.14f:.55f)),far=Mathf.Max(-6f,groundHeight(x,z1)+(end==1?-.14f:.20f));
                 v.Add(new Vector3(x,bottom,z0));v.Add(new Vector3(x,near,z0));
                 v.Add(new Vector3(x,far,z1));v.Add(new Vector3(x,bottom,z1));
                 for(int k=0;k<4;k++)uv.Add(new Vector2((x-start)*.24f,k*.5f));
@@ -176,6 +176,31 @@ public static class AadthiForestTunnelGeometry
             int count=v.Count, faces=triangles.Count;v.AddRange(v.GetRange(0,count));uv.AddRange(uv.GetRange(0,count));
             for(int i=0;i<faces;i+=3)triangles.AddRange(new[]{triangles[i]+count,triangles[i+2]+count,triangles[i+1]+count});
             AddMesh(parent,(end==0?"East":"West")+" sealed side void "+sign,v,uv,triangles,material);
+        }
+    }
+    // Cover the western excavation shoulders with a closely sampled surface.
+    // The strip stays outside the entrance and follows the original terrain,
+    // rather than crossing the uneven ground with a single long triangle.
+    static void BuildWestShoulders(Transform parent, Material material, System.Func<float,float,float> groundHeight)
+    {
+        const int rows=101, columns=25;
+        foreach(int sign in new[]{-1,1})
+        {
+            var v=new List<Vector3>();var uv=new List<Vector2>();var tri=new List<int>();
+            for(int i=0;i<rows;i++)
+            {
+                float x=Mathf.Lerp(-408f,-382.5f,i/(float)(rows-1));
+                for(int j=0;j<columns;j++)
+                {
+                    float z=25f+sign*Mathf.Lerp(3.32f,9.1f,j/(float)(columns-1));
+                    v.Add(new Vector3(x,groundHeight(x,z)+.045f,z));
+                    uv.Add(new Vector2((x+408f)*.24f,(z-25f)*.24f));
+                    if(i>0&&j>0){int a=(i-1)*columns+j-1,b=i*columns+j-1,c=a+1,d=b+1;tri.AddRange(new[]{a,c,b,c,d,b});}
+                }
+            }
+            int count=v.Count,faces=tri.Count;v.AddRange(v.GetRange(0,count));uv.AddRange(uv.GetRange(0,count));
+            for(int i=0;i<faces;i+=3)tri.AddRange(new[]{tri[i]+count,tri[i+2]+count,tri[i+1]+count});
+            AddMesh(parent,"West cave terrain shoulder "+sign,v,uv,tri,material);
         }
     }
     // Join each cut ramp edge to the intact forest ground using the actual
@@ -252,6 +277,51 @@ public static class AadthiForestTunnelGeometry
         }
         AddMesh(parent,"West cave entrance continuous earth approach",v,uv,tri,material);
     }
+    static void BuildWestHill(Transform parent, Material rock, System.Func<float,float,float> groundHeight)
+ {
+    const int rows=81, columns=65;
+    const float west=-403.6f, east=-374f, center=25f, half=15f;
+    var vertices=new List<Vector3>();var uv=new List<Vector2>();var triangles=new List<int>();
+    for(int i=0;i<rows;i++) {
+      float x=Mathf.Lerp(west,east,i/(float)(rows-1));
+      float longFade=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(-389f,east,x));
+      float left=groundHeight(x,center-half),right=groundHeight(x,center+half);
+      for(int j=0;j<columns;j++) {
+        float z=Mathf.Lerp(center-half,center+half,j/(float)(columns-1));
+        float surface=groundHeight(x,z);
+        float estimatedGround=Mathf.Lerp(left,right,j/(float)(columns-1));
+        float d=Mathf.Abs(z-center);
+        float across=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(3.7f,half,d));
+        float baseHeight=Mathf.Max(surface,Mathf.Lerp(surface,estimatedGround,across*longFade));
+        float shape=.55f*Mathf.PerlinNoise((x+500)*.085f,z*.09f);
+        float y=baseHeight+(4.8f+shape)*longFade*across+.045f;
+        vertices.Add(new Vector3(x,y,z));uv.Add(new Vector2((x-west)*.22f,(z-center)*.22f));
+        if(i>0&&j>0){int a=(i-1)*columns+j-1,b=i*columns+j-1,c=a+1,dv=b+1;triangles.AddRange(new[]{a,c,b,c,dv,b});}
+      }
+    }
+    var mesh=new Mesh{name="Continuous rocky hill above western cave",indexFormat=IndexFormat.UInt32};
+    mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();
+    var go=new GameObject("Continuous rocky hill above western cave");go.transform.SetParent(parent,false);
+    go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterial=rock;
+    go.AddComponent<MeshCollider>().sharedMesh=mesh;
+    // Close the uphill end with a rock face, leaving the existing cave mouth open.
+    var faceV=new List<Vector3>();var faceUv=new List<Vector2>();var faceT=new List<int>();
+    for(int j=0;j<columns;j++) {
+       float z=Mathf.Lerp(center-half,center+half,j/(float)(columns-1));
+       float d=Mathf.Abs(z-center), ground=groundHeight(west,z);
+       float arch=d<3.55f?4.65f*Mathf.Sqrt(Mathf.Max(0f,1f-(d/3.55f)*(d/3.55f))):0f;
+       float bottom=ground+arch-.08f;
+       float top=vertices[j].y;
+       faceV.Add(new Vector3(west,Mathf.Min(bottom,top),z));faceV.Add(vertices[j]);
+       faceUv.Add(new Vector2((z-center)*.22f,0));faceUv.Add(new Vector2((z-center)*.22f,(top-bottom)*.22f));
+       if(j>0){int a=(j-1)*2,b=j*2;faceT.AddRange(new[]{a,b,a+1,a+1,b,b+1});}
+    }
+    var face=new GameObject("Rock face around cave mouth");face.transform.SetParent(go.transform,false);
+    var faceMesh=new Mesh{name="Rock face around cave mouth"};faceMesh.SetVertices(faceV);faceMesh.SetUVs(0,faceUv);faceMesh.SetTriangles(faceT,0);faceMesh.RecalculateNormals();faceMesh.RecalculateBounds();
+    face.AddComponent<MeshFilter>().sharedMesh=faceMesh;face.AddComponent<MeshRenderer>().sharedMaterial=rock;face.AddComponent<MeshCollider>().sharedMesh=faceMesh;
+
+ }
+
     // Decorative hazards stay above the boulder's sweep and outside the refuge
     // openings; none of these objects adds collision to the escape route.
     static void BuildDangerDecor(Transform parent,List<Station> path,Material rock,Mesh[] rocks,AadthiCaveAtmosphere atmosphere)
@@ -406,6 +476,8 @@ public static class AadthiForestTunnelGeometry
         BuildEntranceBanks(parent,path,rock,groundHeight);
         BuildSolidEntranceSides(parent,path,rock,groundHeight);
         SealSideVoids(parent,rock,groundHeight);
+        BuildWestShoulders(parent,rock,groundHeight);
+        BuildWestHill(parent,rock,groundHeight);
         var atmosphere=parent.gameObject.AddComponent<AadthiCaveAtmosphere>();
         // Dim, local reflected light keeps the floor readable without turning the cave bright.
         for(int i=24;i<path.Count-15;i+=38) {

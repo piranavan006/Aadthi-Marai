@@ -147,12 +147,51 @@ public class AadthiFollowCamera : MonoBehaviour
             if (!hit.transform || hit.transform == target || hit.transform.IsChildOf(target)) continue;
             clear = Mathf.Min(clear, Mathf.Max(.25f, hit.distance - .05f));
         }
+        // The approach below the mountain gate drops sharply.  On this open
+        // slope the camera's near plane can slip below the terrain even when
+        // its collision sphere has just cleared the surface.
+        clear = KeepMountainCameraAboveGround(focus, backwards, clear);
         // Sphere casts can miss a collider that already contains the focus.
         // Reject embedded camera endpoints at every door and wall, not just
         // inside the clue chamber, before choosing an orbit direction.
         while(clear>.30f && CameraOverlapsGeometry(focus+backwards*clear))
             clear-=.15f;
         return Mathf.Max(.25f,clear);
+    }
+
+    bool TryTerrainHeight(Vector3 point, Terrain[] terrains, out float height)
+    {
+        foreach(var terrain in terrains)
+        {
+            if(!terrain || !terrain.terrainData)continue;
+            Vector3 origin=terrain.transform.position;Vector3 size=terrain.terrainData.size;
+            if(point.x<origin.x || point.x>=origin.x+size.x || point.z<origin.z || point.z>=origin.z+size.z)continue;
+            height=origin.y+terrain.SampleHeight(point);return true;
+        }
+        height=0f;return false;
+    }
+
+    float KeepMountainCameraAboveGround(Vector3 focus, Vector3 backwards, float clear)
+    {
+        if(!target)return clear;
+        Vector3 hero=target.position;
+        // This correction is local to the open mountain approach; underground
+        // routes must not be constrained by the terrain above their ceilings.
+        if(hero.x < -280f || hero.x > -238f || hero.z < 55f || hero.z > 105f)return clear;
+        var terrains=Terrain.activeTerrains;
+        if(!TryTerrainHeight(hero,terrains,out float heroGround) || hero.y < heroGround-.8f)return clear;
+        float margin=CameraRadius()+.18f;
+        float last=0f;
+        for(float step=.10f; ; step+=.10f)
+        {
+            float d=Mathf.Min(step,clear);
+            Vector3 point=focus+backwards*d;
+            if(TryTerrainHeight(point,terrains,out float ground) && point.y<ground+margin)
+                return Mathf.Max(.25f,last-.02f);
+            last=d;
+            if(d>=clear)break;
+        }
+        return clear;
     }
 
     float CameraRadius()
