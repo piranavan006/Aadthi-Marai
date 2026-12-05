@@ -17,8 +17,8 @@ public sealed class AadthiGameSettings : MonoBehaviour
     AadthiMapController map;
     GameObject canvasObject, menu, confirm, restartNotice, controlsPanel;
     UnityEngine.UI.ScrollRect controlsScroll;
-    TMPro.TMP_Text volumeValue, musicValue;
-    UnityEngine.UI.Slider volumeSlider, musicSlider;
+    TMPro.TMP_Text volumeValue, musicValue, backgroundValue, backgroundMuteLabel;
+    UnityEngine.UI.Slider volumeSlider, musicSlider, backgroundSlider;
     public static bool MenuVisible { get; private set; }
     UnityEngine.UI.Button closeButton;
     bool isOpen, isPaused, isRestarting, hadMovementBlock, hadCameraBlock, mapWasEnabled, cursorWasLocked, previousAudioPause;
@@ -178,7 +178,7 @@ public sealed class AadthiGameSettings : MonoBehaviour
         var canvas=canvasObject.GetComponent<Canvas>(); canvas.renderMode=RenderMode.ScreenSpaceOverlay; canvas.sortingOrder=250;
         var scaler=canvasObject.GetComponent<UnityEngine.UI.CanvasScaler>(); scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize; scaler.referenceResolution=new Vector2(1920,1080); scaler.matchWidthOrHeight=.5f;
         var root=canvasObject.transform;
-        var menuRect=Panel(root,"SettingsPanel",Background,new Vector2(1,1),new Vector2(-16,-88),new Vector2(314,550));
+        var menuRect=Panel(root,"SettingsPanel",Background,new Vector2(1,1),new Vector2(-16,-88),new Vector2(314,620));
         menu=menuRect.gameObject;
         Panel(menuRect,"GoldRule",Accent,new Vector2(.5f,1),new Vector2(0,-2),new Vector2(314,3));
         Label(menuRect,"Heading","GAME SETTINGS",new Vector2(.5f,1),new Vector2(-20,-35),new Vector2(225,32),22,TextAlignmentOptions.MidlineLeft);
@@ -193,10 +193,19 @@ public sealed class AadthiGameSettings : MonoBehaviour
         musicSlider=CreateVolumeSlider(menuRect,"MusicVolumeSlider",-179);
         float savedMusic=Mathf.Clamp01(PlayerPrefs.GetFloat("AM.Royal.Music",.65f));musicSlider.SetValueWithoutNotify(savedMusic);UpdateMusicLabel(savedMusic);
         musicSlider.onValueChanged.AddListener(SetMusic);
-        CreateButton(menuRect,"ResumeButton","RESUME",new Vector2(.5f,1),new Vector2(0,-237),new Vector2(264,50),CloseMenu);
-        CreateButton(menuRect,"RestartButton","RESTART",new Vector2(.5f,1),new Vector2(0,-302),new Vector2(264,50),RestartGame);
-        CreateButton(menuRect,"ControlsButton","CONTROLS",new Vector2(.5f,1),new Vector2(0,-367),new Vector2(264,50),OpenControls);
-        CreateButton(menuRect,"ExitButton","EXIT",new Vector2(.5f,1),new Vector2(0,-432),new Vector2(264,50),AskExit);
+        Label(menuRect,"BackgroundTitle","BACKGROUND SOUND",new Vector2(.5f,1),new Vector2(-58,-205),new Vector2(180,24),16,TextAlignmentOptions.MidlineLeft);
+        backgroundValue=Label(menuRect,"BackgroundValue","",new Vector2(.5f,1),new Vector2(108,-205),new Vector2(58,24),16,TextAlignmentOptions.Right);
+        backgroundSlider=CreateVolumeSlider(menuRect,"BackgroundSoundSlider",-239,190f);
+        backgroundSlider.GetComponent<RectTransform>().anchoredPosition=new Vector2(-37f,-239f);
+        var mute=CreateButton(menuRect,"BackgroundMuteButton","",new Vector2(.5f,1),new Vector2(100,-239),new Vector2(64,32),ToggleBackgroundMute);
+        backgroundMuteLabel=Label(mute.transform,"Label","",new Vector2(.5f,.5f),Vector2.zero,new Vector2(64,32),13,TextAlignmentOptions.Center);
+        float savedBackground=Mathf.Clamp01(PlayerPrefs.GetFloat(AadthiForestRiver.BackgroundVolumePreference,AadthiForestRiver.DefaultBackgroundVolume));
+        backgroundSlider.SetValueWithoutNotify(savedBackground);UpdateBackgroundLabel(savedBackground);
+        backgroundSlider.onValueChanged.AddListener(SetBackgroundVolume);
+        CreateButton(menuRect,"ResumeButton","RESUME",new Vector2(.5f,1),new Vector2(0,-300),new Vector2(264,50),CloseMenu);
+        CreateButton(menuRect,"RestartButton","RESTART",new Vector2(.5f,1),new Vector2(0,-365),new Vector2(264,50),RestartGame);
+        CreateButton(menuRect,"ControlsButton","CONTROLS",new Vector2(.5f,1),new Vector2(0,-430),new Vector2(264,50),OpenControls);
+        CreateButton(menuRect,"ExitButton","EXIT",new Vector2(.5f,1),new Vector2(0,-495),new Vector2(264,50),AskExit);
         Label(menuRect,"Help","ESC  ·  RESUME GAME",new Vector2(.5f,0),new Vector2(0,22),new Vector2(250,20),14,TextAlignmentOptions.Center);
         menu.SetActive(false);
         BuildControls(root);
@@ -292,11 +301,29 @@ public sealed class AadthiGameSettings : MonoBehaviour
         if(royal && royal.musicSource)royal.musicSource.volume=value;
     }
     void UpdateMusicLabel(float value){if(musicValue)musicValue.text=Mathf.RoundToInt(value*100f)+"%";}
-    static UnityEngine.UI.Slider CreateVolumeSlider(Transform parent,string name,float y)
+    void SetBackgroundVolume(float value)
+    {
+        value=Mathf.Clamp01(value);
+        PlayerPrefs.SetFloat(AadthiForestRiver.BackgroundVolumePreference,value);
+        if(value>.001f)PlayerPrefs.SetFloat("AM.Royal.BackgroundSound.Last",value);
+        UpdateBackgroundLabel(value);
+    }
+    void UpdateBackgroundLabel(float value)
+    {
+        if(backgroundValue)backgroundValue.text=Mathf.RoundToInt(value*100f)+"%";
+        if(backgroundMuteLabel)backgroundMuteLabel.text=value>.001f?"MUTE":"UNMUTE";
+    }
+    void ToggleBackgroundMute()
+    {
+        if(!backgroundSlider)return;
+        backgroundSlider.value=backgroundSlider.value>.001f?0f:
+            Mathf.Clamp(PlayerPrefs.GetFloat("AM.Royal.BackgroundSound.Last",AadthiForestRiver.DefaultBackgroundVolume),.01f,1f);
+    }
+    static UnityEngine.UI.Slider CreateVolumeSlider(Transform parent,string name,float y,float width=264f)
     {
         var go=new GameObject(name,typeof(RectTransform),typeof(UnityEngine.UI.Slider));
-        var rect=(RectTransform)go.transform;rect.SetParent(parent,false);rect.anchorMin=rect.anchorMax=new Vector2(.5f,1f);rect.pivot=new Vector2(.5f,.5f);rect.anchoredPosition=new Vector2(0,y);rect.sizeDelta=new Vector2(264,32);
-        var background=Panel(rect,"Track",new Color(.10f,.15f,.11f),new Vector2(.5f,.5f),Vector2.zero,new Vector2(246,10));
+        var rect=(RectTransform)go.transform;rect.SetParent(parent,false);rect.anchorMin=rect.anchorMax=new Vector2(.5f,1f);rect.pivot=new Vector2(.5f,.5f);rect.anchoredPosition=new Vector2(0,y);rect.sizeDelta=new Vector2(width,32);
+        var background=Panel(rect,"Track",new Color(.10f,.15f,.11f),new Vector2(.5f,.5f),Vector2.zero,new Vector2(width-18f,10));
         var fillArea=new GameObject("FillArea",typeof(RectTransform)).GetComponent<RectTransform>();fillArea.SetParent(rect,false);fillArea.anchorMin=new Vector2(0,.5f);fillArea.anchorMax=new Vector2(1,.5f);fillArea.offsetMin=new Vector2(9,-5);fillArea.offsetMax=new Vector2(-9,5);
         var fill=Panel(fillArea,"Fill",Accent,new Vector2(0,.5f),Vector2.zero,new Vector2(0,10));
         var handleArea=new GameObject("HandleArea",typeof(RectTransform)).GetComponent<RectTransform>();handleArea.SetParent(rect,false);handleArea.anchorMin=Vector2.zero;handleArea.anchorMax=Vector2.one;handleArea.offsetMin=new Vector2(9,0);handleArea.offsetMax=new Vector2(-9,0);

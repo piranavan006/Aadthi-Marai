@@ -100,7 +100,8 @@ public sealed class AadthiBladeWeather : MonoBehaviour
         }
         if (rain) { var emission = rain.emission; emission.rateOverTime = sheltered ? 0f : 240f * weight; }
         if (wind) wind.volume = .27f * weight;
-        if (rainfall) rainfall.volume = (sheltered ? .34f : .52f) * weight;
+        // The temple keeps the distant thunder but has no audible rainfall indoors.
+        if (rainfall) rainfall.volume = insideHall ? 0f : (sheltered ? .34f : .52f) * weight;
         if (lightning) lightning.enabled = Time.time < lightningUntil && !restoring;
         if (!restoring && Time.time >= nextLightning && weight > .4f)
         {

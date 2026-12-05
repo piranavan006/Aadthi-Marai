@@ -86,6 +86,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     }
     void Strike()
     {
+        if (AadthiForestRiver.TryCutWheelVines(transform, reach)) { Hits++; return; }
         if (TempleGuardianMission.Instance && TempleGuardianMission.Instance.TryGuardianStrike(transform.position, transform.forward, reach, damage)) return;
         if (AadthiDreadwoodSkeleton.TryStrike(transform, reach, damage)) { Hits++; return; }
         Vector3 origin=transform.position+Vector3.up*.85f;

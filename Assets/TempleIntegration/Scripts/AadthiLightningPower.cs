@@ -258,7 +258,7 @@ public sealed class AadthiLightningVisual : MonoBehaviour
             }
         }
         beamCore=MakeLine(root.transform,"Katana lightning beam",.085f,Points);
-        beamHalo=MakeLine(root.transform,"Katana lightning beam glow",.85f,Points);beamHalo.sharedMaterial=haloMaterial;
+        beamHalo=MakeLine(root.transform,"Katana lightning beam glow",.24f,Points);beamHalo.sharedMaterial=haloMaterial;
         for(int i=0;i<beamBranches.Length;i++)beamBranches[i]=MakeLine(root.transform,"Katana beam branch",.026f,9);
         for(int i=0;i<chargeArcs.Length;i++)chargeArcs[i]=MakeLine(root.transform,"Katana charge arc",.028f,9);
         flash=root.AddComponent<Light>();flash.type=LightType.Point;flash.range=17f;flash.color=new Color(.43f,.65f,1f);flash.enabled=false;
@@ -317,7 +317,7 @@ public sealed class AadthiLightningVisual : MonoBehaviour
                 }
             }
             beamCore.startColor=beamCore.endColor=new Color(.9f,.97f,1f,flicker);
-            beamHalo.startColor=beamHalo.endColor=new Color(.16f,.48f,1f,.55f*flicker);
+            beamHalo.startColor=beamHalo.endColor=new Color(.16f,.48f,1f,.22f*flicker);
             foreach(var branch in beamBranches)branch.startColor=branch.endColor=new Color(.38f,.7f,1f,.8f*flicker);
             if(flash){flash.enabled=true;flash.transform.position=centre+Vector3.up*2f;flash.intensity=4f*flicker;}
             yield return null;

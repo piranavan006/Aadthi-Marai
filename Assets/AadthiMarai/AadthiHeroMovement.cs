@@ -244,7 +244,25 @@ public class AadthiHeroMovement : MonoBehaviour
             RaycastHit hit = mountainWallHits[i];
             if (!hit.collider || hit.collider.name != "Closed walking mountain collision") continue;
             float up = Vector3.Dot(hit.normal, transform.up);
-            if (up <= .04f || up >= maxGroundNormal) continue;
+            if (up < -.01f || up >= maxGroundNormal) continue;
+            Vector3 outward = Vector3.ProjectOnPlane(hit.normal, transform.up).normalized;
+            float uphill = Vector3.Dot(result, outward);
+            if (uphill < 0f) result -= outward * uphill;
+        }
+        // Sphere casts can miss a wall that already overlaps the capsule.
+        // Sample the actual rock just ahead as well, including during jumps.
+        // The probe is limited to the mountain mesh and the reachable jump
+        // height, so it does not change the bridge or ordinary level jumps.
+        Vector3 feet = transform.TransformPoint(motor.center) - transform.up * (motor.height * Mathf.Abs(transform.lossyScale.y) * .5f);
+        Vector3 groundProbe = feet + horizontal / distance * (radius + distance + .22f) + transform.up * (jumpHeight + .7f);
+        count = Physics.RaycastNonAlloc(groundProbe, -transform.up, mountainWallHits, jumpHeight + 2.7f, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = mountainWallHits[i];
+            if (!hit.collider || hit.collider.name != "Closed walking mountain collision") continue;
+            float up = Vector3.Dot(hit.normal, transform.up);
+            float height = Vector3.Dot(hit.point - feet, transform.up);
+            if (up <= .01f || up >= maxGroundNormal || height < -.10f || height > jumpHeight + .5f) continue;
             Vector3 outward = Vector3.ProjectOnPlane(hit.normal, transform.up).normalized;
             float uphill = Vector3.Dot(result, outward);
             if (uphill < 0f) result -= outward * uphill;

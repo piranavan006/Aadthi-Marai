@@ -240,6 +240,7 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         Wall(new Vector3(MinX,Rim,MaxZ),new Vector3(MinX,Rim,MinZ),rock);
         BuildBridgeSupports(rock);
         SupportOtherRoutesAndTrees(rock);
+        BuildTempleBridgeJumpGap();
         BuildBrokenRock(rock);
         BuildDangerSpikes(rock);
         BuildBrokenClueCauseway(rock);
@@ -320,6 +321,66 @@ public sealed class AadthiTempleChasm : MonoBehaviour
     }
 
     bool OverOpening(Vector3 p) { return p.x > MinX + 1f && p.x < MaxX - 1f && p.z > MinZ + 1f && p.z < MaxZ - 1f; }
+
+    void BuildTempleBridgeJumpGap()
+    {
+        if(transform.Find("Temple bridge broken landing east"))return;
+        var slabs=new List<MeshRenderer>();
+        foreach(var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if(!r || !r.gameObject.activeInHierarchy || r.name!="Black marked route continuous worn paving")continue;
+            Vector3 p=r.bounds.center;
+            if(p.x>-193.1f && p.x<-188f && p.z>423f && p.z<428f && p.y>0f && p.y<1f)slabs.Add(r);
+        }
+        if(slabs.Count!=4 || !slabs[0].sharedMaterial)return;
+        var stone=slabs[0].sharedMaterial;
+        foreach(var slab in slabs)slab.gameObject.SetActive(false);
+        // Replace overlapping slabs and colliders with two uneven stone edges.
+        // The 2.6 m opening remains clear across the full width of the route.
+        BuildGapLanding("Temple bridge broken landing east",-189.4f,-185.6f,425.35f,426.0f,stone);
+        BuildGapLanding("Temple bridge broken landing west",-192f,-195.2f,425.35f,424.65f,stone);
+        foreach(Transform child in transform)
+        {
+            if(child.name!="Additional causeway stone support" && child.name!="Additional causeway support footing")continue;
+            Vector3 p=child.position;
+            if(p.x>-192.1f && p.x<-189.3f && p.z>423f && p.z<428f)child.gameObject.SetActive(false);
+        }
+        Physics.SyncTransforms();
+    }
+
+    void BuildGapLanding(string name,float edgeX,float outerX,float edgeZ,float outerZ,Material stone)
+    {
+        const float half=1.2f, top=.51f, bottom=.32f;
+        float side=Mathf.Sign(outerX-edgeX);
+        var polygon=new List<Vector3>{
+            new Vector3(edgeX,top,edgeZ-half),new Vector3(outerX,top,outerZ-half),
+            new Vector3(outerX,top,outerZ+half),new Vector3(edgeX,top,edgeZ+half),
+            new Vector3(edgeX+side*.16f,top,edgeZ+.60f),new Vector3(edgeX+side*.04f,top,edgeZ),
+            new Vector3(edgeX+side*.20f,top,edgeZ-.60f)};
+        Vector3 centre=new Vector3(Mathf.Lerp(edgeX,outerX,.52f),top,Mathf.Lerp(edgeZ,outerZ,.52f));
+        var vertices=new List<Vector3>();var uv=new List<Vector2>();var indices=new List<int>();
+        for(int i=0;i<polygon.Count;i++)
+        {
+            Vector3 a=polygon[i],b=polygon[(i+1)%polygon.Count];
+            AddLandingTriangle(vertices,uv,indices,centre,a,b,Vector3.up);
+            Vector3 lowA=new Vector3(a.x,bottom,a.z),lowB=new Vector3(b.x,bottom,b.z),lowCentre=new Vector3(centre.x,bottom,centre.z);
+            AddLandingTriangle(vertices,uv,indices,lowCentre,lowA,lowB,Vector3.down);
+            Vector3 outward=(a+b)*.5f-centre;outward.y=0f;
+            AddLandingTriangle(vertices,uv,indices,a,lowA,b,outward);
+            AddLandingTriangle(vertices,uv,indices,b,lowA,lowB,outward);
+        }
+        var mesh=new Mesh{name=name+" jagged masonry"};mesh.SetVertices(vertices);mesh.SetUVs(0,uv);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();mesh.RecalculateBounds();
+        var go=new GameObject(name,typeof(MeshFilter),typeof(MeshRenderer),typeof(MeshCollider));go.transform.SetParent(transform,false);
+        go.GetComponent<MeshFilter>().sharedMesh=mesh;go.GetComponent<MeshRenderer>().sharedMaterial=stone;go.GetComponent<MeshCollider>().sharedMesh=mesh;
+    }
+
+    void AddLandingTriangle(List<Vector3> vertices,List<Vector2> uv,List<int> indices,Vector3 a,Vector3 b,Vector3 c,Vector3 facing)
+    {
+        if(Vector3.Dot(Vector3.Cross(b-a,c-a),facing)<0f){var tmp=b;b=c;c=tmp;}
+        int i=vertices.Count;
+        foreach(var p in new[]{a,b,c}){vertices.Add(transform.InverseTransformPoint(p));uv.Add(new Vector2(p.x*.35f,p.z*.35f));}
+        indices.Add(i);indices.Add(i+1);indices.Add(i+2);
+    }
 
     void SupportOtherRoutesAndTrees(Material rock)
     {

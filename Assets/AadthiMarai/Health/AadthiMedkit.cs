@@ -128,16 +128,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         inventory = owner;
         // Place the supplies beside the defeated enemy, clear of its body.
         Vector3 position = source.position + source.right * 1.1f;
-        var hits = Physics.RaycastAll(position + Vector3.up * 4f, Vector3.down, 10f, ~0, QueryTriggerInteraction.Ignore);
-        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-        foreach (var hit in hits)
-        {
-            if (hit.collider.transform.IsChildOf(source) || hit.collider.transform.IsChildOf(owner.transform)) continue;
-            if (hit.normal.y < .5f) continue;
-            position.y = hit.point.y;
-            break;
-        }
-        basePosition = position + Vector3.up * .28f;
+        basePosition = FindGroundedPosition(position,source,owner.transform);
         transform.position = basePosition;
         pickupAfter = Time.time + 1f;
         caseMaterial = MakeMaterial(new Color(.86f, .87f, .77f));
@@ -154,6 +145,28 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
         var parchment = MakeMaterial(new Color(.83f,.67f,.36f));
         Part("Ancient bridge clue parchment", new Vector3(.38f,.03f,0f), new Vector3(.25f,.06f,.36f), parchment);
         clueMaterial = parchment;
+    }
+
+    static Vector3 FindGroundedPosition(Vector3 position, Transform source, Transform player)
+    {
+        var hits=Physics.RaycastAll(position+Vector3.up*8f,Vector3.down,30f,~0,QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits,(a,b)=>a.distance.CompareTo(b.distance));
+        bool foundFallback=false;float fallbackY=position.y;
+        foreach(var hit in hits)
+        {
+            var collider=hit.collider;
+            if(!collider || hit.normal.y<.5f || collider.attachedRigidbody || collider is CharacterController)continue;
+            if((source && collider.transform.IsChildOf(source)) || (player && collider.transform.IsChildOf(player)))continue;
+            if(collider.GetComponentInParent<AadthiDreadwoodSkeleton>() || collider.GetComponentInParent<MountainBoarEncounter>())continue;
+            // The encounter drops belong on the actual terrain or mountain path,
+            // not on temporary skeleton fragments or decorative objects.
+            if(collider is TerrainCollider || collider.name=="Closed walking mountain collision")
+            {position.y=hit.point.y+.22f;return position;}
+            if(!foundFallback){fallbackY=hit.point.y;foundFallback=true;}
+        }
+        if(foundFallback)position.y=fallbackY;
+        position.y+=.22f;
+        return position;
     }
 
     Material MakeMaterial(Color color)
@@ -174,7 +187,7 @@ public sealed class AadthiMedkitPickup : MonoBehaviour
     void Update()
     {
         if (!inventory) { Destroy(gameObject); return; }
-        transform.position = basePosition + Vector3.up * (.035f * Mathf.Sin(Time.time * 2f));
+        transform.position = basePosition + Vector3.up * (.015f * Mathf.Sin(Time.time * 2f));
         transform.Rotate(0f, 35f * Time.deltaTime, 0f, Space.World);
 #if ENABLE_INPUT_SYSTEM
         if (Keyboard.current != null && Keyboard.current.tKey.wasPressedThisFrame) TryClaim();
