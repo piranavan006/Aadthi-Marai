@@ -16,6 +16,26 @@ public sealed class AadthiTempleChasm : MonoBehaviour
     bool trackingFall;
     Material fractureMaterial;
     Mesh fractureMesh;
+    bool bridgeHazardsReady;
+    float nextHazardSearch;
+
+    void OnEnable()
+    {
+        // Also update an existing crossing after scripts reload in Play mode.
+        foreach(Transform child in transform)
+            if(child.name=="Clue entrance safety boundary")
+                AlignClueEntranceBoundary(child,child.position.z<515.5f?-1f:1f);
+    }
+
+    static void AlignClueEntranceBoundary(Transform boundary,float sideSign)
+    {
+        // Begin at the straight entrance. Extending back to x=-118.5 cut
+        // across the last bend of the playable bridge in both directions.
+        const float startX=-116.1f,endX=-113.2f;
+        boundary.position=new Vector3((startX+endX)*.5f,3f,515.5f+sideSign*2.05f);
+        var block=boundary.GetComponent<BoxCollider>();
+        if(block)block.size=new Vector3(endX-startX,8f,.25f);
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register()
@@ -60,11 +80,13 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         }
         CutRoomMoatFloors();
         BuildWalls();
+        EnsureBridgeHazards();
         Physics.SyncTransforms();
     }
 
     void Update()
     {
+        if (!bridgeHazardsReady && Time.time >= nextHazardSearch) { nextHazardSearch = Time.time + 3f; EnsureBridgeHazards(); }
         if (!hero || !health || health.IsDefeated || hero.IsDead) return;
         Vector3 p = hero.transform.position;
         if (p.x < MinX || p.x > MaxX || p.z < MinZ || p.z > MaxZ || p.y >= Rim-2.5f)
@@ -89,6 +111,31 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         bool landedOnOtherSurface=motor && motor.enabled && motor.isGrounded;
         if (reachedFloor || landedOnOtherSurface || stalledFallTime>.65f || p.y < FailsafeDeathHeight)
             health.DamageImpact(health.maximumHealth + 1f);
+    }
+
+    // Only two narrow stones on the pictured approach crumble. Keep the
+    // landings and the rest of the temple routes intact.
+    void EnsureBridgeHazards()
+    {
+        var targets = new[] { new Vector2(-221.25f, 416.5f), new Vector2(-215.25f, 418f) };
+        int found = 0;
+        foreach (var target in targets)
+        {
+            MeshRenderer best = null; float distance = .6f;
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (!r || !r.gameObject.activeInHierarchy || r.name != "Black marked route continuous worn paving") continue;
+                Vector3 p = r.bounds.center;
+                float d = Vector2.Distance(new Vector2(p.x,p.z),target);
+                if (d < distance && r.bounds.size.x < 2f) { best = r; distance = d; }
+            }
+            if (!best) continue;
+            var hazard = best.GetComponent<AadthiCrumblingTempleStone>();
+            if (!hazard) hazard = best.gameObject.AddComponent<AadthiCrumblingTempleStone>();
+            hazard.Initialize(hero);
+            found++;
+        }
+        bridgeHazardsReady = found == targets.Length;
     }
 
     struct Point
@@ -243,7 +290,53 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         BuildTempleBridgeJumpGap();
         BuildBrokenRock(rock);
         BuildDangerSpikes(rock);
+        BuildWindingClueBridge(rock);
         BuildBrokenClueCauseway(rock);
+    }
+
+    void BuildWindingClueBridge(Material fallback)
+    {
+        // Replace only the final approach. Keep the original landings and the
+        // room's entrance, and remove their old solid shortcut at the same time.
+        var old=new List<MeshRenderer>();
+        foreach(var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+        {
+            if(!r || !r.gameObject.activeInHierarchy || r.name!="Black marked route continuous worn paving")continue;
+            Vector3 p=r.bounds.center;
+            if(p.x> -137.9f && p.x< -116f && p.z>502.7f && p.z<516.6f && p.y>-.5f && p.y<2f)old.Add(r);
+        }
+        if(old.Count<20){Debug.LogWarning("Clue bridge: original approach not found; preserving existing route.");return;}
+        Material stone=old[0].sharedMaterial ? old[0].sharedMaterial : fallback;
+        foreach(var r in old)r.gameObject.SetActive(false);
+        const int sections=48;
+        Vector3 start=new Vector3(-137.6f,.50f,504f),end=new Vector3(-116.1f,.50f,515.5f);
+        Vector3 tangent=(end-start).normalized,side=new Vector3(-tangent.z,0,tangent.x);
+        Vector3 Point(float t) => Vector3.Lerp(start,end,t)+side*(Mathf.Sin(t*Mathf.PI*4f)*Mathf.Sin(t*Mathf.PI)*1.75f);
+        for(int i=0;i<sections;i++)
+        {
+            // Two short, clearly visible missing spans require a deliberate jump.
+            if(i==15 || i==16 || i==31 || i==32)continue;
+            Vector3 a=Point(i/(float)sections),b=Point((i+1)/(float)sections);
+            Vector3 delta=b-a;float len=delta.magnitude;
+            var direction=Quaternion.LookRotation(delta,Vector3.up);
+            Box("Winding clue bridge stone",(a+b)*.5f-Vector3.up*.10f,
+                new Vector3(1.50f,.20f,len+.08f),stone,direction,true);
+            if(i%5==1)
+            {
+                float edge=i%2==0?1f:-1f;
+                Box("Cracked edge of clue bridge",(a+b)*.5f+direction*Vector3.right*(edge*.82f)-Vector3.up*.19f,
+                    new Vector3(.20f,.30f,len*.55f),fallback,direction*Quaternion.Euler(0,0,edge*24f));
+            }
+        }
+        // The last entrance corridor can only be reached from the causeway;
+        // side jumps cannot bypass it and land directly at the room doorway.
+        foreach(float sideSign in new[]{-1f,1f})
+        {
+            var boundary=new GameObject("Clue entrance safety boundary");boundary.transform.SetParent(transform,false);
+            boundary.AddComponent<BoxCollider>();
+            AlignClueEntranceBoundary(boundary.transform,sideSign);
+        }
+        Physics.SyncTransforms();
     }
 
     void BuildRockFloor(Material material)
@@ -408,14 +501,13 @@ public sealed class AadthiTempleChasm : MonoBehaviour
             Box("Additional causeway stone support", new Vector3(p.x, (top + baseY) * .5f, p.z), new Vector3(width, top - baseY, width), r.sharedMaterial ? r.sharedMaterial : rock, Quaternion.identity);
             Box("Additional causeway support footing", new Vector3(p.x, baseY + .25f, p.z), new Vector3(width * 1.5f, .5f, width * 1.5f), rock, Quaternion.identity);
         }
-        // Retain trees as landmarks, but root each suspended trunk in a visible rock island.
+        // A nearby bridge pier or a different tree does not necessarily
+        // support this trunk, so build an island for each tree independently.
         foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
         {
             if (r.name != "Scanned tropical canopy tree" && r.name != "Additional scanned perimeter tree") continue;
             var p = r.transform.position;
             if (!OverOpening(p) || p.y < -.5f || p.y > 3f) continue;
-            var key = new Vector2Int(Mathf.RoundToInt(p.x / 5f), Mathf.RoundToInt(p.z / 5f));
-            if (!occupied.Add(key)) continue;
             float baseY = Bottom + 2f, top = p.y - .05f;
             Box("Rock island beneath tree", new Vector3(p.x, (top + baseY) * .5f, p.z), new Vector3(4.2f, top - baseY, 4.2f), rock, Quaternion.Euler(0, 19f, 0));
             Box("Tree root shelf", new Vector3(p.x, top - .18f, p.z), new Vector3(5.5f, .35f, 5.2f), rock, Quaternion.Euler(0, 19f, 0), true);
@@ -520,4 +612,64 @@ public sealed class AadthiTempleChasm : MonoBehaviour
         var collider=go.GetComponent<Collider>();if(collider && !solid)Destroy(collider);
         var renderer=go.GetComponent<Renderer>();renderer.sharedMaterial=material;renderer.shadowCastingMode=ShadowCastingMode.Off;
     }
+}
+
+// A visibly shaking slab gives the player time to jump before it falls, then
+// returns so the route remains retryable in either direction.
+public sealed class AadthiCrumblingTempleStone : MonoBehaviour
+{
+    AadthiHeroMovement hero;
+    CharacterController motor;
+    Renderer surface;
+    Vector3 rest;
+    float started;
+    int phase;
+    bool initialized;
+
+    public void Initialize(AadthiHeroMovement player)
+    {
+        if (initialized) { if (!hero) hero = player; return; }
+        hero = player; motor = hero ? hero.GetComponent<CharacterController>() : null;
+        surface = GetComponent<Renderer>(); rest = transform.position; initialized = true;
+    }
+    void Update()
+    {
+        if (!initialized || !surface) return;
+        if (!hero) { hero = FindAnyObjectByType<AadthiHeroMovement>(); motor = hero ? hero.GetComponent<CharacterController>() : null; }
+        if (phase == 0)
+        {
+            if (!hero || hero.IsDead || !motor || !motor.enabled || !(motor.isGrounded || hero.HasGroundSupport)) return;
+            Bounds slab = surface.bounds, feet = motor.bounds;
+            if (feet.min.y < slab.max.y - .12f || feet.min.y > slab.max.y + .22f ||
+                feet.center.x < slab.min.x || feet.center.x > slab.max.x || feet.center.z < slab.min.z || feet.center.z > slab.max.z) return;
+            phase = 1; started = Time.time;
+            AadthiEncounterAudio.Play(rest, AadthiEncounterAudio.Cue.StoneTurn, .75f);
+            return;
+        }
+        float age = Time.time - started;
+        if (phase == 1)
+        {
+            if (age < 1.15f)
+                transform.position = rest + new Vector3(Mathf.Sin(age * 34f) * .025f, 0f, Mathf.Sin(age * 29f) * .018f);
+            else { phase = 2; started = Time.time; AadthiEncounterAudio.Play(rest, AadthiEncounterAudio.Cue.StoneBreak, .8f); }
+        }
+        else if (phase == 2)
+        {
+            transform.position = rest + Vector3.down * Mathf.SmoothStep(0f, 2.2f, Mathf.Clamp01(age / .5f));
+            if (age >= 3.5f) { phase = 3; started = Time.time; }
+        }
+        else
+        {
+            transform.position = rest + Vector3.down * (2.2f * (1f - Mathf.SmoothStep(0f,1f,Mathf.Clamp01(age / 1.1f))));
+            if (age >= 1.1f) { transform.position = rest; phase = 0; }
+        }
+        Physics.SyncTransforms();
+    }
+    void OnGUI()
+    {
+        if (phase != 1 || !hero || hero.IsDead || AadthiGameSettings.MenuVisible) return;
+        float width = Mathf.Min(560f, Screen.width - 30f);
+        AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.19f,width,48f),"கல் இடிகிறது! உடனே தாவுங்கள்!",17);
+    }
+    void OnDisable() { if (initialized) transform.position = rest; phase = 0; }
 }

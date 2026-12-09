@@ -1,0 +1,18 @@
+Natural human walking and running motion
+
+Source: 100STYLE Dataset, Ian Mason, Sebastian Starke and Taku Komura,
+"Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations
+and Local Motion Phases", 2022, https://doi.org/10.1145/3522618.
+Dataset: https://www.ianxmason.com/100style/
+Licence: Creative Commons Attribution 4.0 International,
+https://creativecommons.org/licenses/by/4.0/
+
+The Neutral_FW and Neutral_FR files are from the CodePawl 100style-glb
+conversion: https://huggingface.co/datasets/codepawl/100style-glb
+That conversion retargeted the motion onto Quaternius' CC0 Universal Base
+Character rig. For this game, short gait cycles were selected, converted to
+FBX, retargeted to the player, adjusted to run in place and looped.
+
+KinemIQ / Quaternius CC0 mannequin was used as an additional rig reference:
+https://github.com/Kinemiq/free-game-animations
+https://creativecommons.org/publicdomain/zero/1.0/

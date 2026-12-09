@@ -13,7 +13,7 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     const float OuterLeft = -574f, InnerLeft = -544f, InnerRight = 24f, OuterRight = 54f;
     const float OuterSouth = 164f, InnerSouth = 186f, InnerNorth = 710f, OuterNorth = 740f;
     // The adjacent temple approach is at y=.4: keep the surface close to its bank.
-    const float WaterLevel = .47f, RideSeconds = 6.4f, HandDrop = 3.20f;
+    const float WaterLevel = .47f, RideSeconds = 6.4f, GripDrop = 1.35f;
     static readonly Vector3 CableStart = new Vector3(-276f, 40.38f, 153f);
     static readonly Vector3 CableEnd = new Vector3(-260f, 4.90f, 190f);
     static readonly Vector3 LaunchGround = new Vector3(-276f, 36.33f, 153f);
@@ -36,6 +36,21 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     AudioClip zipClip;
     GUIStyle promptStyle;
     public bool IsRiding => riding;
+
+    void OnEnable(){ConfigureHandGrip();}
+    void ConfigureHandGrip()
+    {
+        if(!trolley)trolley=transform.Find("Zipline grip and pulley");
+        if(!trolley)return;
+        var grip=trolley.Find("Two-hand grip");
+        if(!grip)return;
+        // Separate overhead handles let both wrists stay straight.
+        grip.localPosition=Vector3.down*GripDrop;
+        Vector3 across=Vector3.Cross(Vector3.up,CableEnd-CableStart).normalized;
+        grip.rotation=Quaternion.FromToRotation(Vector3.up,across);
+        grip.localScale=new Vector3(.052f,.34f,.052f);
+        var renderer=grip.GetComponent<Renderer>();if(renderer && wood)renderer.sharedMaterial=wood;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
     static void Register() { SceneManager.sceneLoaded -= Install; SceneManager.sceneLoaded += Install; }
@@ -70,13 +85,18 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
             Vector3 travel = Vector3.ProjectOnPlane(direction, Vector3.up).normalized;
             // Hang centered behind the pulley, clear of the sloping cable.
             float clearance = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(u / .20f));
-            Vector3 feet = cable - Vector3.up * HandDrop - travel * (.35f * clearance);
+            Vector3 feet = cable - Vector3.up * (GripDrop + hero.ZiplineGripHeight) - travel * (.10f * clearance);
             if (elapsed < .55f) feet = Vector3.Lerp(mountStart, feet, mount);
+            // Release the handle and settle onto the bank during the final
+            // part of the ride rather than teleporting down on the last frame.
+            float dismount=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.94f,1f,u));
+            float release=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.88f,.98f,u));
+            Vector3 destination = returning ? LaunchGround : Landing;
+            feet=Vector3.Lerp(feet,destination,dismount);
             trolley.position = cable;
-            hero.MoveZipline(feet, cable - Vector3.up * 1.35f, direction);
+            hero.MoveZipline(feet, cable - Vector3.up * GripDrop, direction,mount,release);
             if (u >= 1f)
             {
-                Vector3 destination = returning ? LaunchGround : Landing;
                 hero.EndZipline(destination);
                 if (!returning)
                 {
@@ -102,13 +122,9 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
     {
         if(beingSwept && hero && !hero.IsDead)ApplyRiverPose();
         if (!harness) return;
-        harness.enabled = riding && hero && !hero.IsDead;
-        if (!harness.enabled) return;
-        var hip = hero.animator && hero.animator.isHuman ? hero.animator.GetBoneTransform(HumanBodyBones.Hips) : null;
-        Vector3 waist = hip ? hip.position : hero.transform.position + Vector3.up * 1.0f;
-        harness.SetPosition(0, waist - hero.transform.right * .22f);
-        harness.SetPosition(1, trolley.position - Vector3.up * .16f);
-        harness.SetPosition(2, waist + hero.transform.right * .22f);
+        // The rider hangs from the hand grip; the old straight waist-to-pulley
+        // lines crossed the body and looked like floating ropes.
+        harness.enabled = false;
     }
     bool IsNearLaunch()
     {
@@ -307,6 +323,7 @@ public sealed class AadthiTempleRiverZipline : MonoBehaviour
         Rod("Pulley stem",trolley,CableStart,CableStart-Vector3.up*1.35f,.065f,metal);
         var right=Vector3.Cross(Vector3.up,Vector3.ProjectOnPlane(CableEnd-CableStart,Vector3.up).normalized);
         Rod("Two-hand grip",trolley,CableStart-Vector3.up*1.35f-right*.12f,CableStart-Vector3.up*1.35f+right*.12f,.06f,metal);
+        ConfigureHandGrip();
         var harnessObject=new GameObject("Rider harness straps",typeof(LineRenderer));
         harnessObject.transform.SetParent(transform,false);
         harness=harnessObject.GetComponent<LineRenderer>();

@@ -12,13 +12,14 @@ using UnityEngine.InputSystem;
 public sealed class AadthiForestRiver : MonoBehaviour
 {
     public const string BackgroundVolumePreference="AM.Royal.BackgroundSound";
-    public const float DefaultBackgroundVolume=.20f;
+    public const float MaximumBackgroundVolume=1.50f;
+    public const float DefaultBackgroundVolume=1.50f;
     const float Centre = -615f, HalfWidth = 6.2f, Surface = .65f;
     const float South = -130f, North = 150f, CrossingZ = 20f;
     const string RootName = "AADTHI - Forest river and waterwheel";
     readonly List<TerrainData> runtimeTerrains = new List<TerrainData>();
     readonly List<Mesh> runtimeMeshes = new List<Mesh>();
-    readonly int[] sectionPosition = { 2, 0, 2 };
+    readonly int[] sectionPosition = { 1, 1, 1 };
     static AadthiForestRiver activeRiver;
     readonly Transform[,] channelHandles = new Transform[2,2];
     readonly Vector3[,] channelPositions = new Vector3[2,2];
@@ -27,6 +28,19 @@ public sealed class AadthiForestRiver : MonoBehaviour
     readonly List<Collider> pendingPuzzleColliders = new List<Collider>();
     readonly List<Bounds> pendingPuzzleBounds = new List<Bounds>();
     [SerializeField] int trailProgress;
+    [SerializeField] int investigationClues;
+    [SerializeField] bool investigationHandle, investigationHandleInstalled, investigationChainReleased;
+    readonly Vector3[,] investigationPositions=new Vector3[2,6];
+    readonly Transform[,] investigationObjects=new Transform[2,6];
+    readonly Transform[] crankArms=new Transform[2];
+    readonly Transform[] travellerChestLids=new Transform[2];
+    readonly GameObject[] recoveredCrankDetails=new GameObject[2];
+    readonly Dictionary<string,Material> campMaterials=new Dictionary<string,Material>();
+    readonly GameObject[] chainLocks=new GameObject[2];
+    string investigationMessage;
+    float investigationMessageUntil;
+    AadthiBridgeSnakeEncounter bridgeSnake;
+    AadthiFloatingLogs floatingLogs;
     readonly Vector3[,] trailPositions = new Vector3[2,3];
     readonly GameObject[,] trailLights = new GameObject[2,3];
     readonly Transform[,] trailPillars = new Transform[2,3];
@@ -44,13 +58,14 @@ public sealed class AadthiForestRiver : MonoBehaviour
     BridgePhase phase;
     readonly List<Collider> deckColliders = new List<Collider>();
     AudioSource forestAmbience;
+    AadthiBackgroundAudioGain forestGain,riverGain;
     Transform wheel, bridge;
     Material stone, wood, iron, gold, water;
     AadthiHeroMovement hero;
     CharacterController motor;
     JungleHealth health;
     AudioSource mechanismAudio, bridgeMotionAudio;
-    AudioClip turnSound, bridgeSound, bridgeLoweringSound, bridgeLandingSound;
+    AudioClip turnSound, bridgeSound, bridgeLoweringSound, bridgeLandingSound, generatedRiverSound;
     float bridgeAmount, nextHeroSearch;
     int nearby = -1;
     GUIStyle prompt;
@@ -187,10 +202,16 @@ public sealed class AadthiForestRiver : MonoBehaviour
                 float wz = pos.z + (z + .5f) * copy.size.z / n;
                 if (wz < South || wz > North) continue;
                 float x = RiverX(wz);
-                for (int i = 0; i < n; i++)
+                // Only inspect cells near the narrow river, not the entire
+                // terrain row. Extra edge cells retain the exact old test.
+                float cellSize = copy.size.x / n;
+                float radius = HalfWidth - .4f;
+                int first = Mathf.Clamp(Mathf.FloorToInt((x - radius - pos.x) / cellSize) - 2, 0, n - 1);
+                int last = Mathf.Clamp(Mathf.CeilToInt((x + radius - pos.x) / cellSize) + 2, 0, n - 1);
+                for (int i = first; i <= last; i++)
                 {
                     float wx = pos.x + (i + .5f) * copy.size.x / n;
-                    if (Mathf.Abs(wx - x) < HalfWidth - .4f) holes[z, i] = false;
+                    if (Mathf.Abs(wx - x) < radius) holes[z, i] = false;
                 }
             }
             copy.SetHoles(0, 0, holes);
@@ -402,8 +423,245 @@ public sealed class AadthiForestRiver : MonoBehaviour
             paddle.transform.localRotation = Quaternion.Euler(a * Mathf.Rad2Deg, 0, 0);
         }
         wheel.gameObject.SetActive(false);
-        BuildAncientTrailPuzzle();
+        ConfigureFloatingCrossing();
+        BuildFloatingLogCrossing();
         CreateRiverAudio(new Vector3(x - 5f, 1.6f, CrossingZ));
+    }
+
+    // Leave only the two damaged bridge ends and a real open span over water.
+    void ConfigureFloatingCrossing()
+    {
+        if (!sections[0] || !sections[1] || !sections[2]) return;
+        sections[1].gameObject.SetActive(false);
+        const float trim = 4.9f / 8f * 2f;
+        for (int side = 0; side < 2; side++)
+        {
+            Transform section = sections[side == 0 ? 0 : 2];
+            foreach (Transform part in section)
+            {
+                float x = part.localPosition.x;
+                if (side == 0 ? x > 4.9f - trim : x < trim) part.gameObject.SetActive(false);
+            }
+        }
+    }
+
+    void BuildFloatingLogCrossing()
+    {
+        if (puzzleRoot) return;
+        puzzleRoot = Group("Floating log river crossing", transform, Vector3.zero);
+        floatingLogs = puzzleRoot.gameObject.AddComponent<AadthiFloatingLogs>();
+        floatingLogs.Initialize(this, wood, stone, iron);
+        for (int i = 0; i < sectionPosition.Length; i++) sectionPosition[i] = 1;
+    }
+
+    static readonly string[] InvestigationLabels={"பயணியின் பை","உடைந்த விளக்கு","இழுத்துச் சென்ற தடம்","மறைத்து வைத்த பெட்டி","சிக்கிய சங்கிலி","பாலத்தின் கைச்சக்கரம்"};
+    void BuildBridgeSnakeEncounter()
+    {
+        if(puzzleRoot)return;
+        puzzleRoot=Group("Bridge snake guardian",transform,Vector3.zero);
+        bridgeSnake=puzzleRoot.gameObject.AddComponent<AadthiBridgeSnakeEncounter>();
+        bridgeSnake.Initialize(this,wood);
+        for(int i=0;i<sectionPosition.Length;i++)sectionPosition[i]=1;
+    }
+    void BuildTravellerInvestigation()
+    {
+        if(puzzleRoot)return;
+        puzzleRoot=Group("Missing traveller bridge investigation",transform,Vector3.zero);
+        float x=RiverX(CrossingZ),y=1.15f;
+        for(int side=0;side<2;side++)
+        {
+            float sign=side==0?-1f:1f;
+            float[] offsets={13.0f,14.8f,12.0f,14.8f,9.3f,9.3f};
+            float[] zOffsets={1.75f,1.55f,-.30f,-1.70f,-2.2f,1.8f};
+            for(int kind=0;kind<6;kind++)
+            {
+                // The village paving is slightly above the soil here; keep the
+                // scrape evidence visible instead of burying it beneath the slabs.
+                Vector3 pos=new Vector3(x+sign*offsets[kind],y+(kind==2?.10f:0f),CrossingZ+zOffsets[kind]);
+                investigationPositions[side,kind]=pos;
+                investigationObjects[side,kind]=Group(InvestigationLabels[kind],puzzleRoot,pos);
+            }
+            BuildTravellerRuinedHouse(x,y,sign);
+            var bag=investigationObjects[side,0];
+            PlaceCampModel(bag,"TravellerBackpack",.65f,Quaternion.Euler(75,25,0),null);
+            var notebook=Part("Worn traveller notebook",PrimitiveType.Cube,bag,new Vector3(.39f,.05f,.20f),new Vector3(.27f,.07f,.21f),wood,false);
+            notebook.transform.localRotation=Quaternion.Euler(0,25,0);
+            var pages=Part("Aged notebook pages",PrimitiveType.Cube,notebook.transform,new Vector3(0,.53f,0),new Vector3(.92f,.08f,.92f),gold,false);
+            var lamp=investigationObjects[side,1];
+            PlaceCampModel(lamp,"lantern",.50f,Quaternion.Euler(5,30,64),"lantern_wooden_lantern_01_diff_1k");
+            Part("Lamp soot on earth",PrimitiveType.Cylinder,lamp,new Vector3(0,.015f,-.15f),new Vector3(.52f,.008f,.35f),iron,false);
+            var tracks=investigationObjects[side,2];
+            for(int i=0;i<5;i++)
+            {
+                for(int line=-1;line<=1;line+=2)
+                {
+                    var mark=Part("Dragged crate scrape",PrimitiveType.Cylinder,tracks,new Vector3(line*.18f,.02f,-i*.25f),new Vector3(.045f,.006f,.34f),iron,false);
+                    mark.transform.localRotation=Quaternion.Euler(0,i%2==0?5:-5,0);
+                }
+            }
+            var crate=investigationObjects[side,3];
+            PlaceCampModel(crate,"chest",.92f,Quaternion.Euler(0,20,0),"chest_treasure_chest_diff_1k");
+            var crateCollider=crate.gameObject.AddComponent<BoxCollider>();crateCollider.center=new Vector3(0,.31f,0);crateCollider.size=new Vector3(.92f,.62f,.70f);RegisterPuzzleCollider(crateCollider);
+            var evidence=Group("Recovered handle and cloth",crate,new Vector3(.60f,.08f,.13f));recoveredCrankDetails[side]=evidence.gameObject;
+            var handle=Part("Recovered metal crank",PrimitiveType.Cylinder,evidence,new Vector3(0,.05f,0),new Vector3(.07f,.25f,.07f),iron,false);handle.transform.localRotation=Quaternion.Euler(0,0,80);
+            Part("Recovered leather wrap",PrimitiveType.Sphere,evidence,new Vector3(.17f,.05f,0),new Vector3(.13f,.09f,.11f),wood,false);
+            var chain=investigationObjects[side,4];
+            Part("Jammed chain anchor",PrimitiveType.Cylinder,chain,new Vector3(0,.23f,0),new Vector3(.70f,.23f,.70f),stone,false);
+            var lockRoot=Group("Chain jammed under fallen beam",chain,new Vector3(0,.65f,0));chainLocks[side]=lockRoot.gameObject;
+            Part("Fallen chain beam",PrimitiveType.Cylinder,lockRoot,new Vector3(0,.08f,0),new Vector3(.20f,.47f,.20f),wood,false).transform.localRotation=Quaternion.Euler(18,0,75);
+            for(int link=0;link<7;link++)CreateChainLink(lockRoot,new Vector3((link-3)*.12f,.02f,-.16f),link%2==0);
+            var crank=investigationObjects[side,5];
+            Part("Bridge winch plinth",PrimitiveType.Cylinder,crank,new Vector3(0,.35f,0),new Vector3(.72f,.35f,.72f),stone,false);
+            var crankCollider=crank.gameObject.AddComponent<BoxCollider>();crankCollider.center=new Vector3(0,.35f,0);crankCollider.size=new Vector3(.70f,.70f,.70f);RegisterPuzzleCollider(crankCollider);
+            var axle=Part("Winch axle",PrimitiveType.Cylinder,crank,new Vector3(0,.80f,0),new Vector3(.19f,.35f,.19f),iron,false);axle.transform.localRotation=Quaternion.Euler(90,0,0);
+            crankArms[side]=Group("Bridge crank handle",crank,new Vector3(0,.88f,-.4f));
+            Part("Crank arm",PrimitiveType.Cube,crankArms[side],new Vector3(.23f,0,0),new Vector3(.48f,.07f,.07f),iron,false);
+            Part("Crank grip",PrimitiveType.Cylinder,crankArms[side],new Vector3(.46f,0,-.09f),new Vector3(.10f,.13f,.10f),wood,false).transform.localRotation=Quaternion.Euler(90,0,0);
+        }
+        RefreshInvestigation();
+    }
+
+    // The front is open to the bridge and the damaged roof lets the camera see
+    // inside. Only the solid rear and sides block movement; the doorway is clear.
+    void BuildTravellerRuinedHouse(float riverX,float floorY,float side)
+    {
+        var house=Group("Abandoned traveller house",puzzleRoot,new Vector3(riverX+side*13.7f,floorY,CrossingZ));
+        var boards=CampMaterial("crate_a_wooden_crate_01_diff_1k") ?? wood;
+        if(boards!=wood)boards.color=new Color(.48f,.42f,.33f,1f);
+        foreach(float dx in new[]{-2.15f,2.15f})foreach(float dz in new[]{-2.45f,2.45f})
+        {
+            var post=Part("Weathered timber post",PrimitiveType.Cylinder,house,new Vector3(dx,1.25f,dz),new Vector3(.20f,1.25f,.20f),wood,false);
+            post.transform.localRotation=Quaternion.Euler(0,0,dx*dz*.5f);
+        }
+        // Uneven individual boards and missing sections read as a collapsed wall.
+        for(int i=0;i<10;i++)
+        {
+            if(i==2 || i==7)continue;
+            float z=-2.22f+i*.49f;float h=(i%3==0?1.55f:2.15f);
+            var board=Part("Broken rear wall board",PrimitiveType.Cube,house,new Vector3(side*2.12f,h*.5f,z),new Vector3(.11f,h,.43f),boards,false);
+            board.transform.localRotation=Quaternion.Euler((i%3-1)*2.5f,0,0);
+        }
+        foreach(float z in new[]{-2.43f,2.43f})for(int i=0;i<8;i++)
+        {
+            if(i==1 || (z>0 && i==5))continue;
+            float lx=-1.9f+i*.51f;float h=(i%3==0?1.25f:1.85f);
+            var board=Part("Weathered side wall board",PrimitiveType.Cube,house,new Vector3(lx,h*.5f,z),new Vector3(.45f,h,.10f),boards,false);
+            board.transform.localRotation=Quaternion.Euler(0,0,(i%3-1)*3f);
+        }
+        var ridge=Part("Old roof ridge beam",PrimitiveType.Cylinder,house,new Vector3(0,3.02f,0),new Vector3(.14f,2.4f,.14f),wood,false);
+        ridge.transform.localRotation=Quaternion.Euler(0,0,90);
+        for(int i=0;i<10;i++)
+        {
+            float x=-2.05f+i*.46f;
+            foreach(float roofSide in new[]{-1f,1f})
+            {
+                if((i==1 && roofSide<0) || (i==4 && roofSide>0) || i==7)continue;
+                var plank=Part("Broken sloping roof board",PrimitiveType.Cube,house,new Vector3(x,2.70f,roofSide*1.20f),new Vector3(.43f,.10f,2.55f),boards,false);
+                plank.transform.localRotation=Quaternion.Euler(roofSide*15f,0,(i%3-1)*1.5f);
+            }
+        }
+        // The doorway faces the river and remains unobstructed.
+        var back=house.gameObject.AddComponent<BoxCollider>();back.center=new Vector3(side*2.12f,1.0f,0);back.size=new Vector3(.18f,2f,4.85f);RegisterPuzzleCollider(back);
+        foreach(float z in new[]{-2.43f,2.43f}){var wall=house.gameObject.AddComponent<BoxCollider>();wall.center=new Vector3(0,1f,z);wall.size=new Vector3(4.2f,2f,.16f);RegisterPuzzleCollider(wall);}
+    }
+
+    Transform PlaceCampModel(Transform parent,string name,float targetSize,Quaternion rotation,string textureName)
+    {
+        var prefab=Resources.Load<GameObject>("TravellerCampProps/"+name);
+        if(!prefab)
+        {
+            var fallback=Part("Missing camp prop "+name,PrimitiveType.Sphere,parent,new Vector3(0,.18f,0),new Vector3(.45f,.32f,.35f),wood,false);
+            return fallback.transform;
+        }
+        var obj=Instantiate(prefab,parent,false);obj.name="Traveller camp "+name;
+        obj.transform.localRotation=rotation;
+        foreach(var collider in obj.GetComponentsInChildren<Collider>(true))collider.enabled=false;
+        var renderers=obj.GetComponentsInChildren<Renderer>(true);
+        if(renderers.Length==0)return obj.transform;
+        Bounds bounds=renderers[0].bounds;
+        foreach(var render in renderers)bounds.Encapsulate(render.bounds);
+        float largest=Mathf.Max(bounds.size.x,Mathf.Max(bounds.size.y,bounds.size.z));
+        if(largest>.001f)obj.transform.localScale*=targetSize/largest;
+        bounds=renderers[0].bounds;foreach(var render in renderers)bounds.Encapsulate(render.bounds);
+        obj.transform.position+=new Vector3(parent.position.x-bounds.center.x,parent.position.y+.025f-bounds.min.y,parent.position.z-bounds.center.z);
+        if(!string.IsNullOrEmpty(textureName))
+        {
+            foreach(var render in renderers)
+            {
+                var original=render.sharedMaterials;var replacements=new Material[original.Length];
+                for(int i=0;i<original.Length;i++)
+                {
+                    string tex=textureName;
+                    if(name=="lantern" && original[i] && original[i].name.ToLowerInvariant().Contains("glass"))tex="lantern_wooden_lantern_01_glass_diff_1k";
+                    replacements[i]=CampMaterial(tex) ?? original[i];
+                }
+                render.sharedMaterials=replacements;
+            }
+        }
+        return obj.transform;
+    }
+
+    Material CampMaterial(string textureName)
+    {
+        if(campMaterials.TryGetValue(textureName,out var cached) && cached)return cached;
+        var texture=Resources.Load<Texture2D>("TravellerCampProps/"+textureName);
+        var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        if(!texture || !shader)return null;
+        var material=new Material(shader);material.name="Camp prop "+textureName;
+        if(material.HasProperty("_BaseMap"))material.SetTexture("_BaseMap",texture);else material.mainTexture=texture;
+        material.color=Color.white;if(material.HasProperty("_Smoothness"))material.SetFloat("_Smoothness",.12f);
+        campMaterials[textureName]=material;return material;
+    }
+
+    void CreateChainLink(Transform parent,Vector3 position,bool vertical)
+    {
+        var line=CreatePuzzleLine("Weathered chain link",parent,iron,.025f);
+        line.useWorldSpace=false;line.transform.localPosition=position;line.positionCount=17;
+        for(int n=0;n<=16;n++)
+        {
+            float a=n*Mathf.PI*2f/16f;
+            line.SetPosition(n,vertical?new Vector3(Mathf.Cos(a)*.07f,Mathf.Sin(a)*.05f,0):new Vector3(Mathf.Cos(a)*.07f,0,Mathf.Sin(a)*.05f));
+        }
+    }
+    void RefreshInvestigation()
+    {
+        for(int side=0;side<2;side++)
+        {
+            if(chainLocks[side])chainLocks[side].SetActive(!investigationChainReleased && !waterReleased && phase!=BridgePhase.Open);
+            if(crankArms[side])crankArms[side].gameObject.SetActive(investigationHandleInstalled || waterReleased || phase==BridgePhase.Open);
+            if(recoveredCrankDetails[side])recoveredCrankDetails[side].SetActive(investigationHandle);
+            if(travellerChestLids[side])travellerChestLids[side].localRotation=investigationHandle?Quaternion.Euler(-55f,0,0):Quaternion.identity;
+        }
+    }
+    void InvestigateTraveller(int index)
+    {
+        if(index<0 || index>=12 || phase!=BridgePhase.Puzzle || waterReleased)return;
+        int side=index/6,kind=index%6;
+        if(kind==0){investigationClues|=1;investigationMessage="பையில் கிழிந்த குறிப்பு: ‘இருட்டும் முன் இதைப் பாதுகாப்பாக மறைக்க வேண்டும். யாரோ என்னைப் பின்தொடர்கிறார்கள்.’";}
+        else if(kind==1){investigationClues|=2;investigationMessage="விளக்கின் அருகில் கரியும் மரத்தூளும். சங்கிலி சிக்கிய இடத்தில் யாரோ இருட்டில் வேலை செய்திருக்கிறார்கள்.";}
+        else if(kind==2){investigationClues|=4;investigationMessage="மண்ணில் ஆழமான இரண்டு தடங்கள். கனமான ஏதோ ஒன்று வீட்டின் பின்புறமாக இழுக்கப்பட்டிருக்கிறது.";}
+        else if(kind==3)
+        {
+            if((investigationClues&7)!=7)investigationMessage="பெட்டி மறைக்கப்பட்டிருக்கிறது. முகாமில் நடந்ததை முதலில் ஆராயுங்கள்.";
+            else if(!investigationHandle){investigationHandle=true;investigationMessage="பெட்டிக்குள் பாலத்தின் கைப்பிடி கிடைத்தது. ஆனால் விளக்கருகே கண்ட தடம் சங்கிலியில் ஏதோ சிக்கியிருப்பதைக் காட்டுகிறது.";AadthiEncounterAudio.Play(investigationPositions[side,kind],AadthiEncounterAudio.Cue.WoodBreak,.35f);}
+            else investigationMessage="பெட்டி காலியாக உள்ளது; கைப்பிடி உங்களிடம் இருக்கிறது.";
+        }
+        else if(kind==4)
+        {
+            if(!investigationHandle)investigationMessage="பாலத்தின் சங்கிலியை மரக்கட்டை இறுக்கிப் பிடித்துள்ளது. இயந்திரத்தை இயக்கும் கைப்பிடியையும் கண்டுபிடிக்க வேண்டும்.";
+            else if(!investigationChainReleased){investigationChainReleased=true;investigationMessage="சங்கிலியில் சிக்கிய மரக்கட்டையை அகற்றினீர்கள். இப்போது கைச்சக்கரம் சுதந்திரமாகச் சுழலும்.";AadthiEncounterAudio.Play(investigationPositions[side,kind],AadthiEncounterAudio.Cue.WoodBreak,.55f);}
+            else investigationMessage="சங்கிலி விடுவிக்கப்பட்டுவிட்டது.";
+        }
+        else if(!investigationHandle)investigationMessage="பாலத்தின் கைச்சக்கரத்தில் கைப்பிடி இல்லை. முகாமை ஆராயுங்கள்.";
+        else if(!investigationChainReleased){investigationHandleInstalled=true;investigationMessage="கைப்பிடியைப் பொருத்தினீர்கள்; ஆனால் சங்கிலி அசையவில்லை. அது சிக்கிய இடத்தைத் தேடுங்கள்.";}
+        else
+        {
+            investigationHandleInstalled=true;
+            investigationMessage="கைப்பிடி சுழல்கிறது. பழைய சங்கிலி பாலத்தை இழுக்கத் தொடங்குகிறது...";
+            waterReleased=true;for(int i=0;i<sectionPosition.Length;i++)sectionPosition[i]=1;
+            if(bridgeMotionAudio && bridgeLoweringSound){bridgeMotionAudio.Stop();bridgeMotionAudio.PlayOneShot(bridgeLoweringSound);}
+        }
+        investigationMessageUntil=Time.time+8f;RefreshInvestigation();
     }
 
     const string TrailRiddle = "மண்ணைப் பருகி வானைத் தழுவும் நிழலில் அவன் பிறந்தான்.\n"+
@@ -693,7 +951,8 @@ public sealed class AadthiForestRiver : MonoBehaviour
         if(!wheel)wheel=transform.Find("Water-driven wooden wheel");
         if(!bridge || !wheel)return;
         if(!stone){var p=transform.Find("West stone pier");if(p)stone=p.GetComponent<Renderer>().sharedMaterial;}
-        if(!wood && wheel.childCount>0)wood=wheel.GetChild(0).GetComponent<Renderer>().sharedMaterial;
+        if(!wood && bridge.childCount>0){var planks=bridge.GetComponentsInChildren<Renderer>(true);if(planks.Length>0)wood=planks[0].sharedMaterial;}
+        if(!iron){var hub=wheel.Find("Wheel hub");if(hub)iron=hub.GetComponent<Renderer>().sharedMaterial;}
         if(!gold){var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");gold=Material(shader,new Color(.72f,.48f,.17f),.27f);}
         for(int i=0;i<3;i++)sections[i]=bridge.Find("Movable bridge section "+(char)('A'+i));
         foreach(Transform child in transform)
@@ -702,12 +961,19 @@ public sealed class AadthiForestRiver : MonoBehaviour
         var previous=transform.Find("Waterwheel channel puzzle");
         if(previous){previous.gameObject.SetActive(false);Destroy(previous.gameObject);if(puzzleRoot==previous)puzzleRoot=null;}
         var existing=transform.Find("Ancient traveller bridge puzzle");
-        if(existing && !trailLights[0,0]){existing.gameObject.SetActive(false);Destroy(existing.gameObject);if(puzzleRoot==existing)puzzleRoot=null;}
-        if(!puzzleRoot)BuildAncientTrailPuzzle();
+        if(existing){existing.gameObject.SetActive(false);Destroy(existing.gameObject);if(puzzleRoot==existing)puzzleRoot=null;}
+        var investigation=transform.Find("Missing traveller bridge investigation");
+        if(investigation){investigation.gameObject.SetActive(false);Destroy(investigation.gameObject);if(puzzleRoot==investigation)puzzleRoot=null;}
+        var oldSnake=transform.Find("Bridge snake guardian");
+        if(oldSnake){oldSnake.gameObject.SetActive(false);Destroy(oldSnake.gameObject);if(puzzleRoot==oldSnake)puzzleRoot=null;}
+        var oldLogs=transform.Find("Floating log river crossing");
+        if(oldLogs && (!floatingLogs || !floatingLogs.IsReady || !puzzleRoot)){oldLogs.gameObject.SetActive(false);Destroy(oldLogs.gameObject);if(puzzleRoot==oldLogs)puzzleRoot=null;}
+        ConfigureFloatingCrossing();
+        if(!puzzleRoot)BuildFloatingLogCrossing();
         if(phase==BridgePhase.Open)RestoreFirstPuzzle();
         else if(waterReleased)for(int i=0;i<3;i++)sectionPosition[i]=1;
-        else {sectionPosition[0]=2;sectionPosition[1]=0;sectionPosition[2]=2;}
-        RefreshTrailLights();
+        else for(int i=0;i<sectionPosition.Length;i++)sectionPosition[i]=1;
+        RefreshInvestigation();
     }
 
     LineRenderer CreatePuzzleLine(string name,Transform parent,Material material,float width)
@@ -809,20 +1075,26 @@ public sealed class AadthiForestRiver : MonoBehaviour
 
     void CreateRiverAudio(Vector3 position)
     {
-        // Soft, looped filtered noise; generated deterministically without external assets.
-        const int rate = 22050, count = rate * 4;
-        float[] samples = new float[count]; uint random = 1907; float filtered = 0f;
-        for (int i = 0; i < count; i++)
+        // A recorded, looping stream; keep the old synthesis as a fallback.
+        var clip=Resources.Load<AudioClip>("RiverAmbience/sfx100v2_loop_water_01");
+        if(!clip)
         {
-            random = random * 1664525u + 1013904223u;
-            float noise = ((random >> 8) / 8388608f) - 1f;
-            filtered = Mathf.Lerp(filtered, noise, .12f);
-            float fade = Mathf.Min(1f, Mathf.Min(i, count - 1 - i) / 500f);
-            samples[i] = filtered * .24f * fade;
+            const int rate = 22050, count = rate * 4;
+            float[] samples = new float[count]; uint random = 1907; float filtered = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                random = random * 1664525u + 1013904223u;
+                float noise = ((random >> 8) / 8388608f) - 1f;
+                filtered = Mathf.Lerp(filtered, noise, .12f);
+                float fade = Mathf.Min(1f, Mathf.Min(i, count - 1 - i) / 500f);
+                samples[i] = filtered * .24f * fade;
+            }
+            generatedRiverSound=AudioClip.Create("Forest river current",count,1,rate,false);
+            generatedRiverSound.SetData(samples,0);clip=generatedRiverSound;
         }
-        var clip = AudioClip.Create("Forest river current", count, 1, rate, false); clip.SetData(samples, 0);
         var go = new GameObject("River current sound", typeof(AudioSource)); go.transform.SetParent(transform, false); go.transform.position = position;
-        var source = go.GetComponent<AudioSource>(); source.clip = clip; source.loop = true; source.spatialBlend = 1f; source.minDistance = 10f; source.maxDistance = 70f; source.volume = .55f; source.Play();
+        var source = go.GetComponent<AudioSource>(); source.clip = clip; source.loop = true; source.spatialBlend = 1f;
+        source.minDistance = 8f; source.maxDistance = 55f; source.rolloffMode=AudioRolloffMode.Linear;source.volume = 0f; source.Play();
         mechanismAudio = source; turnSound = Resources.Load<AudioClip>("GuardianAudio/StoneImpact");
         bridgeSound = Resources.Load<AudioClip>("GuardianAudio/StoneBreak");
         var movement = new GameObject("Bridge wooden mechanism sound", typeof(AudioSource));
@@ -890,8 +1162,8 @@ public sealed class AadthiForestRiver : MonoBehaviour
     void Update()
     {
         FindHero();
-        if (!hero || !motor || hero.IsDead) { if(forestAmbience)forestAmbience.volume=0f; return; }
-        if(!puzzleRoot || puzzleRoot.name!="Ancient traveller bridge puzzle" || !trailLights[0,0] || !sections[0])MigrateRunningPuzzle();
+        if (!hero || !motor || hero.IsDead) { if(forestAmbience)forestAmbience.volume=0f; if(mechanismAudio)mechanismAudio.volume=0f; return; }
+        if(!puzzleRoot || puzzleRoot.name!="Floating log river crossing" || !floatingLogs || !floatingLogs.IsReady || !sections[0])MigrateRunningPuzzle();
         EnableClearPuzzleColliders();
         bool settled=true;
         for(int i=0;i<sections.Length;i++)
@@ -907,31 +1179,33 @@ public sealed class AadthiForestRiver : MonoBehaviour
             phase=BridgePhase.Open;nearby=-1;bridgeAmount=1f;
             var checkpoint=hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>();
             if(checkpoint)checkpoint.MarkFirstPuzzleSolved();
-            if(bridgeMotionAudio && bridgeLandingSound)bridgeMotionAudio.PlayOneShot(bridgeLandingSound);
         }
         nearby=-1;float best=2.1f*2.1f;
         if(phase==BridgePhase.Puzzle && !waterReleased && !hero.UiInputBlocked && !AadthiGameSettings.MenuVisible)
         {
-            for(int side=0;side<2;side++)for(int i=0;i<3;i++)
+            for(int side=0;side<2;side++)for(int i=0;i<6;i++)
             {
-                if(!trailLights[side,i] || Mathf.Abs(hero.transform.position.y-trailPositions[side,i].y)>2f)continue;
-                float d=Vector3.ProjectOnPlane(hero.transform.position-trailPositions[side,i],Vector3.up).sqrMagnitude;
-                if(d<best){nearby=side*3+i;best=d;}
+                if(!investigationObjects[side,i] || Mathf.Abs(hero.transform.position.y-investigationPositions[side,i].y)>2f)continue;
+                float d=Vector3.ProjectOnPlane(hero.transform.position-investigationPositions[side,i],Vector3.up).sqrMagnitude;
+                if(d<best){nearby=side*6+i;best=d;}
             }
 #if ENABLE_INPUT_SYSTEM
-            if(nearby>=0 && Keyboard.current!=null && Keyboard.current.fKey.wasPressedThisFrame)TouchTrailSymbol(nearby);
+            if(nearby>=0 && Keyboard.current!=null && Keyboard.current.fKey.wasPressedThisFrame)InvestigateTraveller(nearby);
 #elif ENABLE_LEGACY_INPUT_MANAGER
-            if(nearby>=0 && Input.GetKeyDown(KeyCode.F))TouchTrailSymbol(nearby);
+            if(nearby>=0 && Input.GetKeyDown(KeyCode.F))InvestigateTraveller(nearby);
 #endif
         }
+        if(waterReleased && phase==BridgePhase.Puzzle)for(int side=0;side<2;side++)if(crankArms[side])crankArms[side].Rotate(0,0,85f*Time.deltaTime,Space.Self);
         Vector3 p = hero.transform.position;
+        UpdateRiverAudio(p);
         if(forestAmbience)
         {
             bool outdoors=p.y>-.5f && !(p.x>-320f && p.z>100f) && !hero.IsDead;
-            float volume=outdoors?Mathf.Clamp01(PlayerPrefs.GetFloat(BackgroundVolumePreference,DefaultBackgroundVolume)):0f;
+            float volume=outdoors?Mathf.Clamp(PlayerPrefs.GetFloat(BackgroundVolumePreference,DefaultBackgroundVolume),0f,MaximumBackgroundVolume):0f;
+            UpdateBackgroundGain(forestAmbience,ref forestGain,volume);
             // Allow players to hear their adjustment while the settings menu pauses gameplay.
             forestAmbience.ignoreListenerPause=AadthiGameSettings.MenuVisible;
-            forestAmbience.volume=Mathf.MoveTowards(forestAmbience.volume,volume,Time.unscaledDeltaTime*.9f);
+            forestAmbience.volume=Mathf.MoveTowards(forestAmbience.volume,Mathf.Min(1f,volume),Time.unscaledDeltaTime*.9f);
         }
         // A river fall is lethal immediately; use the existing death/restart
         // system and its impact path so recent damage cannot grant immunity.
@@ -939,6 +1213,31 @@ public sealed class AadthiForestRiver : MonoBehaviour
         {
             if (health && !health.IsDefeated) health.DamageImpact(health.maximumHealth + 1f);
         }
+    }
+    void UpdateRiverAudio(Vector3 position)
+    {
+        if(!mechanismAudio)return;
+        float z=Mathf.Clamp(position.z,South,North);
+        Vector3 closest=new Vector3(RiverX(z),Surface,z);
+        float fade=RiverAudioFade(position,closest);
+        float level=Mathf.Clamp(PlayerPrefs.GetFloat(BackgroundVolumePreference,DefaultBackgroundVolume),0f,MaximumBackgroundVolume);
+        float settings=Mathf.Clamp01(level*1.8f);
+        UpdateBackgroundGain(mechanismAudio,ref riverGain,level);
+        mechanismAudio.transform.position=closest;
+        mechanismAudio.volume=fade<=0f ? 0f : Mathf.MoveTowards(mechanismAudio.volume,fade*settings,Time.unscaledDeltaTime*1.2f);
+    }
+    static float RiverAudioFade(Vector3 position,Vector3 closest)
+    {
+        float across=Mathf.Max(0f,Mathf.Abs(position.x-closest.x)-HalfWidth);
+        float along=position.z-closest.z;
+        float above=Mathf.Max(0f,Mathf.Abs(position.y-Surface)-2f);
+        float distance=Mathf.Sqrt(across*across+along*along+above*above);
+        return 1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(5f,32f,distance));
+    }
+    static void UpdateBackgroundGain(AudioSource source,ref AadthiBackgroundAudioGain gain,float level)
+    {
+        if(!gain){gain=source.GetComponent<AadthiBackgroundAudioGain>();if(!gain)gain=source.gameObject.AddComponent<AadthiBackgroundAudioGain>();}
+        gain.Boost=Mathf.Max(1f,level);
     }
     System.Collections.IEnumerator StartForestAmbience()
     {
@@ -958,34 +1257,50 @@ public sealed class AadthiForestRiver : MonoBehaviour
             if(sections[i]){var p=sections[i].localPosition;p.z=0f;sections[i].localPosition=p;}
         }
         trailProgress=3;waterReleased=true;phase=BridgePhase.Open;nearby=-1;bridgeAmount=1f;
-        RefreshTrailLights();return true;
+        RefreshInvestigation();return true;
     }
     public bool IsSolved => phase==BridgePhase.Open;
+    public void CompleteSnakeCrossing()
+    {
+        if(phase==BridgePhase.Open)return;
+        waterReleased=true;
+        for(int i=0;i<sectionPosition.Length;i++)sectionPosition[i]=1;
+    }
+    public void CompleteFloatingCrossing()
+    {
+        if (phase == BridgePhase.Open) return;
+        waterReleased = true;
+        for (int i = 0; i < sectionPosition.Length; i++) sectionPosition[i] = 1;
+    }
     public float BridgeProgress => bridgeAmount;
     public float SecondsRemaining => 0f;
     void SetDeckCollision(bool enabled)
     {
         foreach (var col in deckColliders) if (col) col.enabled = enabled;
     }
+    string InvestigationHint()
+    {
+        if(investigationChainReleased)return "தடை நீங்கியது. பாலத்தின் இயந்திரம் இப்போது இயங்குமா?";
+        if(investigationHandle)return "கைப்பிடி கிடைத்தது. இயந்திரம் அசையாமல் தடுத்திருப்பது என்ன?";
+        if((investigationClues&7)==7)return "தடங்கள் முடியும் இடத்தைச் சுற்றிப் பாருங்கள்.";
+        if(investigationClues!=0)return "வீட்டில் இன்னும் தடயங்கள் இருக்கலாம். பொருட்களையும் தரையையும் கவனியுங்கள்.";
+        return "பாழடைந்த வீட்டில் யாரோ அவசரமாக விட்டுச் சென்ற தடயங்கள் இருக்கலாம்.";
+    }
     void OnGUI()
     {
         if (!hero || hero.IsDead) return;
         if (prompt == null) { prompt = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 16 }; prompt.normal.textColor = Color.white; }
-        bool nearCrossing=Mathf.Abs(hero.transform.position.x-RiverX(CrossingZ))<17f && Mathf.Abs(hero.transform.position.z-CrossingZ)<10f;
+        bool nearCrossing=Mathf.Abs(hero.transform.position.x-RiverX(CrossingZ))<17f && Mathf.Abs(hero.transform.position.z-CrossingZ)<13f;
         if(phase==BridgePhase.Puzzle && nearCrossing && !AadthiGameSettings.MenuVisible)
         {
-            float width=Mathf.Min(900f,Screen.width-30f);
-            string action=waterReleased?"மறைந்த பாதை திறக்கிறது...":
-                nearby>=0?"[F] "+TrailNames[nearby%3]+" சின்னத்தைத் தொடுங்கள்":
-                "கல்வெட்டைப் படித்து, தூண்களில் உள்ள சின்னங்களை வரிசையாகத் தொடுங்கள்.";
-            string feedback=Time.time<trailNoticeUntil?trailNotice:"ஒளிரும் சின்னங்கள்: "+Mathf.Clamp(trailProgress,0,3)+" / 3";
-            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.63f,width,150),
-                "மறைந்த பயணியின் கல்வெட்டு\n"+TrailRiddle+"\n"+action+"  •  "+feedback,16);
+            float width=Mathf.Min(860f,Screen.width-30f);
+            string note=waterReleased?"ஆற்றைக் கடந்துவிட்டீர்கள்.":floatingLogs?floatingLogs.Hint:"உடைந்த பாலத்திற்குக் கீழே ஆற்றைக் கவனியுங்கள்.";
+            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.69f,width,72),"ஆற்றைக் கடக்கும் வழி\n"+note,16);
         }
         else if(phase==BridgePhase.Open && nearCrossing && !AadthiGameSettings.MenuVisible)
-            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-240,Screen.height*.16f,480,42),"உடைந்த பாலம்  •  ஓடி [SPACE] அழுத்தித் தாண்டுங்கள்");
+            AadthiTamilGUI.Box(new Rect(Screen.width*.5f-240,Screen.height*.16f,480,42),"சேர்ந்த மரக்கட்டைகளில் தாவி ஆற்றைக் கடக்கவும்");
     }
-    void OnDestroy() { if(activeRiver==this)activeRiver=null;foreach (var data in runtimeTerrains) if (data) Destroy(data); foreach (var mesh in runtimeMeshes) if (mesh) Destroy(mesh); if (bridgeLoweringSound) Destroy(bridgeLoweringSound); if (bridgeLandingSound) Destroy(bridgeLandingSound);if(vineMaterial)Destroy(vineMaterial);if(streamMaterial)Destroy(streamMaterial);if(trailGlow)Destroy(trailGlow); }
+    void OnDestroy() { if(activeRiver==this)activeRiver=null;foreach (var data in runtimeTerrains) if (data) Destroy(data); foreach (var mesh in runtimeMeshes) if (mesh) Destroy(mesh); foreach(var material in campMaterials.Values)if(material)Destroy(material); if (bridgeLoweringSound) Destroy(bridgeLoweringSound); if (bridgeLandingSound) Destroy(bridgeLandingSound);if(generatedRiverSound)Destroy(generatedRiverSound);if(vineMaterial)Destroy(vineMaterial);if(streamMaterial)Destroy(streamMaterial);if(trailGlow)Destroy(trailGlow); }
 }
 
 // React only to the fixed raised-bridge face, never to the moving deck.

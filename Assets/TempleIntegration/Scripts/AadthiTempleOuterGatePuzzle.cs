@@ -1,234 +1,212 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// The first temple gate opens when the player follows the inscription across
-// the carved stepping stones. Preserve the checkpoint/save public interface.
+// Three Tamil dynastic emblems unlock the first gate after the zipline.
+// Keep the original component and Solved interface for existing checkpoints.
 public sealed class AadthiTempleOuterGatePuzzle : MonoBehaviour
 {
-    const int GridSide=3;
-    const float Spacing=1.24f;
-    const string Inscription="இரவு ஒளியிலிருந்து ஊரும் உயிரை நோக்கிச் செல்; பகலை அடைந்ததும் வந்த வழியே திரும்பு.";
-    static readonly int[] Sequence={6,7,8,7,6};
-    static readonly string[] StoneNames={"வைரம்","சதுரம்","முக்கோணம்","குறுக்கு","அலை","நட்சத்திரம்","நிலவு","பாம்பு","சூரியன்"};
-    readonly Vector3[] centres=new Vector3[9];
-    readonly Renderer[] stoneFaces=new Renderer[9];
     AadthiTempleDoor door;
     AadthiHeroMovement hero;
     GameObject assembly;
-    Material stone,darkStone,bronze,activeStone;
-    Vector3 gridRight,gridForward;
-    int step,lastTile=-1;
-    bool completing,hintShown;
-    float completeAt,hintUntil,feedbackUntil;
+    readonly Transform[] pillars = new Transform[3];
+    readonly GameObject[,] symbols = new GameObject[3, 3];
+    readonly Material[] materials = new Material[3];
+    [SerializeField] int[] choices = { 1, 2, 0 };
+    [SerializeField] bool choicesStatePersisted;
+    static readonly string[] kingdoms = { "சோழர்", "பாண்டியர்", "சேரர்" };
+    static readonly string[] emblems = { "புலி", "மீன்", "வில்" };
+    Vector3 outside, right, tabletPosition;
     string feedback;
-    public bool Solved {get;private set;}
-    public bool IsOpen=>false;
+    float feedbackUntil, clueUntil;
+    bool stoneCollisionReady;
+    [field: SerializeField] public bool Solved { get; private set; }
+    public bool IsOpen => false;
 
-    void Awake(){door=GetComponent<AadthiTempleDoor>();}
+    void Awake() { door = GetComponent<AadthiTempleDoor>(); }
+    void OnEnable()
+    {
+        // Puzzle objects stay in the scene when the Editor reloads scripts.
+        if (!assembly) assembly = GameObject.Find("Outer gate - three Tamil kingdoms puzzle");
+        if (!assembly) return;
+        for (int i=0;i<3;i++)
+        {
+            pillars[i]=assembly.transform.Find("Kingdom emblem pillar " + (i+1));
+            if (!pillars[i]) continue;
+            for (int j=0;j<3;j++)
+            {
+                var symbol=pillars[i].Find("Emblem " + emblems[j]);
+                symbols[i,j]=symbol ? symbol.gameObject : null;
+                if (!choicesStatePersisted && symbol && symbol.gameObject.activeSelf) choices[i]=j;
+            }
+        }
+        var tablet=assembly.transform.Find("Muvendar clue inscription");
+        if (tablet) tabletPosition=tablet.position;
+        choicesStatePersisted=true;
+    }
     void Start()
     {
-        hero=FindAnyObjectByType<AadthiHeroMovement>();
+        hero = FindAnyObjectByType<AadthiHeroMovement>();
         BuildPuzzle();
+        choicesStatePersisted=true;
+        EnsureStoneCollision();
+        if (Solved) SetSolvedVisuals();
     }
     public void RestoreSolved()
     {
-        Solved=true;completing=false;step=Sequence.Length;
-        if(!door)door=GetComponent<AadthiTempleDoor>();
-        if(door)door.OpenForMission();
-        if(assembly)RefreshFaces();
+        Solved = true;
+        if (!door) door = GetComponent<AadthiTempleDoor>();
+        if (door) door.OpenForMission();
+        SetSolvedVisuals();
     }
-    // AadthiTempleDoor calls this when the player presses F at the gate.
     public void Open()
     {
-        if(Solved || completing || !hero || hero.IsDead || hero.UiInputBlocked)return;
-        hintUntil=Time.unscaledTime+12f;hintShown=true;
+        if (Solved || !hero || hero.IsDead || hero.UiInputBlocked) return;
+        if (!TryInteract()) clueUntil = Time.unscaledTime + 8f;
     }
     void Update()
     {
-        if(!hero)hero=FindAnyObjectByType<AadthiHeroMovement>();
-        if(!assembly || !hero)return;
-        if(completing && Time.time>=completeAt){Complete();return;}
-        if(Solved || completing || hero.IsDead || hero.UiInputBlocked || Time.timeScale<=0f)return;
-        if(!hintShown && NearPuzzle(5f)){hintShown=true;hintUntil=Time.unscaledTime+12f;}
-        // Entering a new stone counts once; staying on it cannot repeat a step.
-        int tile=StoneUnderPlayer();
-        if(tile==lastTile)return;
-        lastTile=tile;
-        if(tile<0)return;
-        if(tile==Sequence[step])
+        if (!hero) hero = FindAnyObjectByType<AadthiHeroMovement>();
+        if (assembly && !stoneCollisionReady) EnsureStoneCollision();
+        if (!hero || !assembly || Solved || hero.IsDead || hero.UiInputBlocked || AadthiGameSettings.MenuVisible || Time.timeScale <= 0f) return;
+        if (Cursor.lockState != CursorLockMode.Locked || Keyboard.current?.fKey.wasPressedThisFrame != true || (door && door.CanInteract())) return;
+        if (!TryInteract() && Near(tabletPosition, 2.3f)) clueUntil = Time.unscaledTime + 8f;
+    }
+    bool TryInteract()
+    {
+        int closest = -1; float distance = 1.65f;
+        for (int i = 0; i < pillars.Length; i++)
         {
-            step++;
-            feedback=StoneNames[tile]+"  •  சரி  ("+step+"/"+Sequence.Length+")";
-            AadthiEncounterAudio.Play(centres[tile],AadthiEncounterAudio.Cue.StoneTurn,.4f);
-            RefreshFaces();feedbackUntil=Time.unscaledTime+2.5f;
-            if(step==Sequence.Length){completing=true;completeAt=Time.time+.7f;}
+            if (!pillars[i] || Mathf.Abs(hero.transform.position.y - pillars[i].position.y) > 2.4f) continue;
+            float d = Vector3.ProjectOnPlane(hero.transform.position - pillars[i].position, Vector3.up).magnitude;
+            if (d < distance) { distance = d; closest = i; }
         }
-        else
+        if (closest < 0)
         {
-            // A fresh step on the first stone can immediately restart the path.
-            step=tile==Sequence[0]?1:0;
-            feedback=step==1?"பாதை மீண்டும் தொடங்கியது  (1/5)":"தவறான கல். கல்வெட்டைப் பார்த்து மீண்டும் தொடங்கு.";
-            feedbackUntil=Time.unscaledTime+3f;
-            AadthiEncounterAudio.Play(centres[tile],AadthiEncounterAudio.Cue.StoneBreak,.2f);
-            RefreshFaces();
+            if (Near(tabletPosition, 2.3f)) { clueUntil = Time.unscaledTime + 8f; return true; }
+            return false;
         }
+        choices[closest] = (choices[closest] + 1) % emblems.Length;
+        UpdateSymbols();
+        AadthiEncounterAudio.Play(pillars[closest].position, AadthiEncounterAudio.Cue.StoneTurn, .65f);
+        Show(kingdoms[closest] + " சின்னம்: " + emblems[choices[closest]], 2f);
+        if (choices[0] == 0 && choices[1] == 1 && choices[2] == 2) Complete();
+        return true;
     }
     void Complete()
     {
-        if(Solved || step!=Sequence.Length)return;
-        Solved=true;completing=false;
-        if(door)door.OpenForMission();
-        var checkpoint=hero?hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>():null;
-        if(checkpoint)checkpoint.MarkPuzzleSolved();
-        feedback="கல்வெட்டின் பாதை சரி. கதவு திறக்கிறது.";feedbackUntil=Time.unscaledTime+5f;
-        RefreshFaces();
+        if (Solved) return;
+        Solved = true; SetSolvedVisuals();
+        if (door && !AadthiGateOpeningCinematic.TryPlay(door, hero)) door.OpenForMission();
+        var checkpoint = hero ? hero.GetComponent<AadthiMarai.Royal.RoyalAdventureCheckpoint>() : null;
+        if (checkpoint) checkpoint.MarkPuzzleSolved();
+        Show("மூவேந்தர் சின்னங்கள் பொருந்தின. கதவு திறக்கிறது!", 6f);
     }
-    int StoneUnderPlayer()
+    void SetSolvedVisuals()
     {
-        Vector3 position=hero.transform.position;
-        for(int i=0;i<centres.Length;i++)
-        {
-            Vector3 d=position-centres[i];
-            if(Mathf.Abs(d.y)>1.3f)continue;
-            if(Mathf.Abs(Vector3.Dot(d,gridRight))<.46f && Mathf.Abs(Vector3.Dot(d,gridForward))<.46f)return i;
-        }
-        return -1;
+        for (int i = 0; i < choices.Length; i++) choices[i] = i;
+        UpdateSymbols();
     }
-    bool NearPuzzle(float radius)
+    void UpdateSymbols()
     {
-        if(!hero)return false;
-        Vector3 d=hero.transform.position-centres[4];
-        if(Mathf.Abs(d.y)>2f)return false;
-        d.y=0;return d.sqrMagnitude<radius*radius;
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+            if (symbols[i,j]) symbols[i,j].SetActive(choices[i] == j);
     }
-    void RefreshFaces()
+    void Show(string value, float seconds) { feedback = value; feedbackUntil = Time.unscaledTime + seconds; }
+    bool Near(Vector3 p, float range)
     {
-        for(int i=0;i<stoneFaces.Length;i++)if(stoneFaces[i])
-        {
-            bool used=false;
-            for(int n=0;n<step;n++)if(Sequence[n]==i)used=true;
-            stoneFaces[i].sharedMaterial=used?activeStone:darkStone;
-        }
+        return hero && Mathf.Abs(hero.transform.position.y - p.y) < 2.4f && Vector3.ProjectOnPlane(hero.transform.position - p, Vector3.up).sqrMagnitude < range * range;
     }
     void BuildPuzzle()
     {
-        if(!door)return;
-        assembly=new GameObject("First gate - inscription stepping stones");
-        assembly.transform.SetParent(transform,true);
-        gridRight=Vector3.ProjectOnPlane(transform.right,Vector3.up).normalized;
-        Vector3 forward=Vector3.ProjectOnPlane(transform.forward,Vector3.up).normalized;
-        Vector3 landing=new Vector3(-260f,transform.position.y,190f);
-        gridForward=forward*(Vector3.Dot(landing-transform.position,forward)<0f?-1f:1f);
-        Vector3 centre=transform.position+gridRight*2f+gridForward*4.6f;
-        stone=MakeMaterial("Weathered stepping stone",new Color(.34f,.31f,.26f));
-        darkStone=MakeMaterial("Dark carved stone",new Color(.19f,.19f,.16f));
-        bronze=MakeMaterial("Old bronze inscriptions",new Color(.72f,.53f,.25f));
-        activeStone=MakeMaterial("Pressed warm stone",new Color(.43f,.33f,.20f));
-        for(int row=0;row<GridSide;row++)for(int col=0;col<GridSide;col++)
+        if (!door || assembly) return;
+        assembly = new GameObject("Outer gate - three Tamil kingdoms puzzle");
+        right = Vector3.ProjectOnPlane(transform.right, Vector3.up).normalized;
+        Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+        Vector3 landing = new Vector3(-260f, transform.position.y, 190f);
+        outside = forward * (Vector3.Dot(landing - transform.position, forward) < 0f ? -1f : 1f);
+        materials[0] = Mat("Ancient gate dark stone", new Color(.24f,.23f,.20f));
+        materials[1] = Mat("Ancient gate bronze", new Color(.59f,.37f,.13f));
+        materials[2] = Mat("Ancient gate inscription", new Color(.08f,.075f,.06f));
+        for (int i = 0; i < 3; i++)
         {
-            int i=row*GridSide+col;
-            centres[i]=Floor(centre+gridRight*((col-1)*Spacing)+gridForward*((row-1)*Spacing));
-            var baseObject=new GameObject("Inscribed stepping stone "+(i+1));
-            baseObject.transform.SetParent(assembly.transform,true);
-            baseObject.transform.position=centres[i];
-            baseObject.transform.rotation=Quaternion.LookRotation(gridForward);
-            Piece(baseObject.transform,PrimitiveType.Cube,"Solid stone plinth",new Vector3(0,.075f,0),new Vector3(1.03f,.15f,1.03f),stone,true);
-            var face=Piece(baseObject.transform,PrimitiveType.Cube,"Inscribed top",new Vector3(0,.16f,0),new Vector3(.96f,.035f,.96f),darkStone,false);
-            stoneFaces[i]=face.GetComponent<Renderer>();
-            DrawSymbol(baseObject.transform,i);
-        }
-        RefreshFaces();
-    }
-    void Stroke(Transform parent,Vector2 a,Vector2 b,float width=.035f)
-    {
-        Vector2 delta=b-a;
-        var line=Piece(parent,PrimitiveType.Cube,"Engraved symbol",new Vector3((a.x+b.x)*.5f,.187f,(a.y+b.y)*.5f),new Vector3(width,.022f,delta.magnitude),bronze,false);
-        line.localRotation=Quaternion.Euler(0,Mathf.Atan2(delta.x,delta.y)*Mathf.Rad2Deg,0);
-    }
-    void Polygon(Transform p,Vector2[] points)
-    {
-        for(int i=0;i<points.Length;i++)Stroke(p,points[i],points[(i+1)%points.Length]);
-    }
-    void DrawSymbol(Transform p,int index)
-    {
-        if(index==6)
-        {
-            // Crescent: two curves meet at their tips.
-            for(int i=0;i<12;i++)
+            Vector3 position = Floor(transform.position + right * ((i - 1) * 2.25f) + outside * 5.2f);
+            var root = new GameObject("Kingdom emblem pillar " + (i+1)).transform;
+            root.SetParent(assembly.transform, false); root.SetPositionAndRotation(position, Quaternion.LookRotation(outside, Vector3.up));
+            pillars[i] = root;
+            Piece(root,PrimitiveType.Cube,"Carved pillar base",new Vector3(0,.15f,0),new Vector3(1.05f,.30f,.85f),materials[0],true);
+            Piece(root,PrimitiveType.Cube,"Carved pillar",new Vector3(0,.65f,0),new Vector3(.82f,.85f,.65f),materials[0],true);
+            Piece(root,PrimitiveType.Cube,"Bronze emblem panel",new Vector3(0,1.20f,.34f),new Vector3(.92f,.75f,.09f),materials[1]);
+            Piece(root,PrimitiveType.Cube,"Dark emblem inset",new Vector3(0,1.20f,.395f),new Vector3(.77f,.60f,.025f),materials[2]);
+            AadthiTamilGUI.WorldLabel(root,kingdoms[i],new Vector3(0,.54f,.34f),Quaternion.identity,new Vector2(.75f,.22f),new Color(1f,.8f,.44f));
+            for (int j=0;j<3;j++)
             {
-                float a=(-90f+i*15f)*Mathf.Deg2Rad,b=(-90f+(i+1)*15f)*Mathf.Deg2Rad;
-                Stroke(p,new Vector2(-.17f*Mathf.Cos(a),.25f*Mathf.Sin(a)),new Vector2(-.17f*Mathf.Cos(b),.25f*Mathf.Sin(b)));
-                Stroke(p,new Vector2(.07f*Mathf.Cos(a),.25f*Mathf.Sin(a)),new Vector2(.07f*Mathf.Cos(b),.25f*Mathf.Sin(b)));
+                var label = new GameObject("Emblem " + emblems[j]); label.transform.SetParent(root,false);
+                AadthiTamilGUI.WorldLabel(label.transform,emblems[j],new Vector3(0,1.2f,.42f),Quaternion.identity,new Vector2(.68f,.36f),new Color(1f,.83f,.48f));
+                symbols[i,j]=label;
             }
         }
-        else if(index==7)
-        {
-            for(int i=0;i<12;i++)
-            {
-                float z=-.25f+i/24f;
-                Stroke(p,new Vector2(Mathf.Sin(i*Mathf.PI/3f)*.10f,z),new Vector2(Mathf.Sin((i+1)*Mathf.PI/3f)*.10f,z+1f/24f),.045f);
-            }
-        }
-        else if(index==8)
-        {
-            for(int i=0;i<16;i++)
-            {
-                float a=i*Mathf.PI/8f,b=(i+1)*Mathf.PI/8f;
-                Stroke(p,new Vector2(Mathf.Cos(a)*.14f,Mathf.Sin(a)*.14f),new Vector2(Mathf.Cos(b)*.14f,Mathf.Sin(b)*.14f));
-                if(i%2==0)Stroke(p,new Vector2(Mathf.Cos(a)*.19f,Mathf.Sin(a)*.19f),new Vector2(Mathf.Cos(a)*.28f,Mathf.Sin(a)*.28f));
-            }
-        }
-        else if(index==0)Polygon(p,new[]{new Vector2(0,.27f),new Vector2(.22f,0),new Vector2(0,-.27f),new Vector2(-.22f,0)});
-        else if(index==1)Polygon(p,new[]{new Vector2(-.22f,-.22f),new Vector2(-.22f,.22f),new Vector2(.22f,.22f),new Vector2(.22f,-.22f)});
-        else if(index==2)Polygon(p,new[]{new Vector2(0,.27f),new Vector2(.25f,-.20f),new Vector2(-.25f,-.20f)});
-        else if(index==3){Stroke(p,new Vector2(-.22f,-.22f),new Vector2(.22f,.22f));Stroke(p,new Vector2(-.22f,.22f),new Vector2(.22f,-.22f));}
-        else if(index==4)
-        {
-            for(int n=-1;n<=1;n++)Stroke(p,new Vector2(-.24f,n*.12f),new Vector2(.24f,n*.12f));
-        }
-        else
-        {
-            for(int n=0;n<4;n++)
-            {float a=n*Mathf.PI/4f;Stroke(p,new Vector2(-Mathf.Sin(a)*.24f,-Mathf.Cos(a)*.24f),new Vector2(Mathf.Sin(a)*.24f,Mathf.Cos(a)*.24f));}
-        }
+        tabletPosition = Floor(transform.position + right * 4.25f + outside * 5.2f);
+        var tablet = new GameObject("Muvendar clue inscription").transform;
+        tablet.SetParent(assembly.transform,false);tablet.SetPositionAndRotation(tabletPosition,Quaternion.LookRotation(outside,Vector3.up));
+        Piece(tablet,PrimitiveType.Cube,"Inscribed stone tablet",new Vector3(0,.65f,0),new Vector3(1.35f,1.3f,.32f),materials[0],true);
+        AadthiTamilGUI.WorldLabel(tablet,"மூவேந்தர்",new Vector3(0,1.05f,.18f),Quaternion.identity,new Vector2(1.1f,.23f),new Color(1f,.8f,.44f));
+        AadthiTamilGUI.WorldLabel(tablet,"புலி  •  மீன்  •  வில்",new Vector3(0,.70f,.18f),Quaternion.identity,new Vector2(1.15f,.22f),new Color(1f,.8f,.44f));
+        UpdateSymbols();
     }
-    Vector3 Floor(Vector3 position)
+    Vector3 Floor(Vector3 p)
     {
-        float closest=2.5f,height=position.y;
-        foreach(var hit in Physics.RaycastAll(position+Vector3.up*5f,Vector3.down,9f,~0,QueryTriggerInteraction.Ignore))
-            if(hit.collider && !hit.collider.transform.IsChildOf(transform) && (!hero || !hit.collider.transform.IsChildOf(hero.transform)) && hit.normal.y>.6f)
-            {float difference=Mathf.Abs(hit.point.y-position.y);if(difference<closest){closest=difference;height=hit.point.y;}}
-        position.y=height;return position;
+        float best=3f,height=p.y;
+        foreach(var hit in Physics.RaycastAll(p+Vector3.up*5f,Vector3.down,10f,~0,QueryTriggerInteraction.Ignore))
+            if(hit.collider && !hit.collider.transform.IsChildOf(transform) && (!assembly || !hit.collider.transform.IsChildOf(assembly.transform)) && (!hero || !hit.collider.transform.IsChildOf(hero.transform)) && hit.normal.y>.6f)
+            { float d=Mathf.Abs(hit.point.y-p.y);if(d<best){best=d;height=hit.point.y;} }
+        p.y=height;return p;
     }
-    static Material MakeMaterial(string name,Color color)
+    static Material Mat(string name, Color color)
     {
-        var shader=Shader.Find("Universal Render Pipeline/Lit")??Shader.Find("Standard");if(!shader)return null;
-        var m=new Material(shader){name=name,color=color};if(m.HasProperty("_Smoothness"))m.SetFloat("_Smoothness",.15f);return m;
+        var shader=Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+        return shader ? new Material(shader){name=name,color=color} : null;
     }
-    Transform Piece(Transform parent,PrimitiveType type,string name,Vector3 pos,Vector3 scale,Material material,bool solid)
+    static void Piece(Transform parent,PrimitiveType type,string name,Vector3 p,Vector3 scale,Material material,bool solid=false)
     {
-        var obj=GameObject.CreatePrimitive(type);obj.name=name;obj.transform.SetParent(parent,false);
-        obj.transform.localPosition=pos;obj.transform.localScale=scale;
+        var obj=GameObject.CreatePrimitive(type);obj.name=name;obj.transform.SetParent(parent,false);obj.transform.localPosition=p;obj.transform.localScale=scale;
         if(material)obj.GetComponent<Renderer>().sharedMaterial=material;
-        if(!solid){var col=obj.GetComponent<Collider>();if(col){col.enabled=false;Destroy(col);}}
-        return obj.transform;
+        var c=obj.GetComponent<Collider>();if(c && !solid){c.enabled=false;Destroy(c);}
+    }
+    void EnsureStoneCollision()
+    {
+        if (!assembly) return;
+        foreach (var part in assembly.GetComponentsInChildren<Transform>(true))
+        {
+            if (part.name != "Carved pillar base" && part.name != "Carved pillar" && part.name != "Inscribed stone tablet") continue;
+            var box = part.GetComponent<BoxCollider>();
+            if (!box) box = part.gameObject.AddComponent<BoxCollider>();
+            box.isTrigger = false;
+            box.enabled = true;
+        }
+        stoneCollisionReady = true;
     }
     void OnGUI()
     {
-        if(!hero || hero.IsDead || hero.UiInputBlocked || AadthiGameSettings.MenuVisible)return;
-        float width=Mathf.Min(820f,Screen.width-30f);
-        if(Time.unscaledTime<hintUntil)
-            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.16f,width,65f),"கல்வெட்டு: "+Inscription,17);
-        if(Time.unscaledTime<feedbackUntil && !string.IsNullOrEmpty(feedback))
+        if (!hero || hero.IsDead || hero.UiInputBlocked || AadthiGameSettings.MenuVisible) return;
+        float width=Mathf.Min(840f,Screen.width-30f);
+        if (Time.unscaledTime<clueUntil && !Solved)
+            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height*.16f,width,80f),"கல்வெட்டு: சோழர் புலி • பாண்டியர் மீன் • சேரர் வில்\nஒவ்வொரு தூணிலும் சரியான சின்னத்தைப் பொருத்துங்கள்.",17);
+        if (Time.unscaledTime<feedbackUntil && !string.IsNullOrEmpty(feedback))
             AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height-170f,width,44f),feedback,17);
-        if(Solved)return;
-        if(NearPuzzle(5f))
-            AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height-110f,width,44f),"கற்களை மிதியுங்கள் ("+step+"/"+Sequence.Length+")  •  கதவு அருகில் [F] கல்வெட்டு",17);
-        else if(door && door.CanInteract())
-            AadthiTamilGUI.Box(new Rect((Screen.width-450f)*.5f,Screen.height-110f,450f,45f),"[F] வாயிலின் கல்வெட்டைப் படியுங்கள்",17);
+        if (Solved) return;
+        string prompt=null;
+        for(int i=0;i<3;i++)if(pillars[i] && Near(pillars[i].position,1.65f)){prompt="[F] "+kingdoms[i]+" சின்னத்தை மாற்றவும்: "+emblems[choices[i]];break;}
+        if(prompt==null && Near(tabletPosition,2.3f))prompt="[F] மூவேந்தர் கல்வெட்டைப் படிக்கவும்";
+        if(prompt!=null)AadthiTamilGUI.Box(new Rect((Screen.width-width)*.5f,Screen.height-110f,width,44f),prompt,17);
     }
     void OnDestroy()
     {
-        if(assembly)Destroy(assembly);if(stone)Destroy(stone);if(darkStone)Destroy(darkStone);if(bronze)Destroy(bronze);if(activeStone)Destroy(activeStone);
+        if(assembly)
+        {
+            foreach(var renderer in assembly.GetComponentsInChildren<MeshRenderer>(true))
+                if(renderer.name=="Tamil puzzle label" && renderer.sharedMaterial)Destroy(renderer.sharedMaterial);
+            Destroy(assembly);
+        }
+        foreach(var material in materials)if(material)Destroy(material);
     }
 }

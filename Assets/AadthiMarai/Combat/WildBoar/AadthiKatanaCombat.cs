@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections.Generic;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -16,11 +17,14 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     public const string CombatLayer="Katana Combat";
     int layer=-1, alternate;
     bool queuedAttack, rightSlash;
+    bool guardianStyleActive;
+    RuntimeAnimatorController originalController;
+    AnimatorOverrideController guardianController;
     public float AttackLayerWeight => layer>=0 && movement.animator ? movement.animator.GetLayerWeight(layer) : 0;
     public int Swings { get; private set; }
     public int Hits { get; private set; }
     public bool IsAttacking { get; private set; }
-    float EffectiveSwingDuration => Mathf.Max(.05f, swingDuration / Mathf.Max(.1f, attackSpeedMultiplier));
+    float EffectiveSwingDuration => Mathf.Max(.05f, swingDuration / Mathf.Max(.1f, attackSpeedMultiplier))*(guardianStyleActive?1.25f:1f);
     public float Progress => IsAttacking ? Mathf.Clamp01((Time.time-started)/EffectiveSwingDuration) : 0;
     AadthiHeroMovement movement;
     AadthiKatanaGrip grip;
@@ -55,6 +59,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     void Update()
     {
         if (movement.IsDead || movement.UiInputBlocked || movement.IsReactingToImpact || movement.IsZiplining) { Cancel(); return; }
+        if(!IsAttacking) RefreshGuardianStyle();
 #if ENABLE_INPUT_SYSTEM
         if (!AadthiLightningPower.Aiming && ((Mouse.current!=null && Mouse.current.leftButton.wasPressedThisFrame)
             || (Keyboard.current!=null && Keyboard.current.jKey.wasPressedThisFrame))) TryAttack();
@@ -124,7 +129,42 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
     }
     public void CancelForLightning() { Cancel(); }
     void Cancel() { queuedAttack=false;IsAttacking=false;if(movement){movement.CombatAttackActive=false;if(layer>=0&&movement.animator)movement.animator.SetLayerWeight(layer,0);} }
-    void OnDisable() { Cancel(); }
+    void RefreshGuardianStyle()
+    {
+        bool wanted=TempleGuardianMission.Instance && TempleGuardianMission.Instance.GuardianFightActive;
+        if(!movement.animator)return;
+        if(!wanted)
+        {
+            if(guardianStyleActive && guardianController && movement.animator.runtimeAnimatorController==guardianController)
+                movement.animator.runtimeAnimatorController=originalController;
+            guardianStyleActive=false;return;
+        }
+        if(guardianStyleActive)return;
+        if(!guardianController)
+        {
+            var clips=Resources.LoadAll<AnimationClip>("GuardianCombatMotions/Sword_slash");
+            AnimationClip slash=null;foreach(var clip in clips)if(clip && clip.humanMotion && !clip.name.StartsWith("__preview__")){slash=clip;break;}
+            originalController=movement.animator.runtimeAnimatorController;
+            if(!slash || !originalController)return;
+            guardianController=new AnimatorOverrideController(originalController);
+            var overrides=new List<KeyValuePair<AnimationClip,AnimationClip>>();guardianController.GetOverrides(overrides);
+            bool found=false;
+            for(int i=0;i<overrides.Count;i++)if(overrides[i].Key && overrides[i].Key.name=="Rig|Sword_Attack")
+            {overrides[i]=new KeyValuePair<AnimationClip,AnimationClip>(overrides[i].Key,slash);found=true;}
+            if(!found){Destroy(guardianController);guardianController=null;return;}
+            guardianController.ApplyOverrides(overrides);
+        }
+        if(movement.animator.runtimeAnimatorController==originalController)
+        {movement.animator.runtimeAnimatorController=guardianController;guardianStyleActive=true;}
+    }
+    void OnDisable()
+    {
+        Cancel();
+        if(movement && movement.animator && guardianController && movement.animator.runtimeAnimatorController==guardianController)
+            movement.animator.runtimeAnimatorController=originalController;
+        guardianStyleActive=false;
+    }
+    void OnDestroy(){if(guardianController)Destroy(guardianController);}
 
     public void ApplyAttackPose()
     {
@@ -141,7 +181,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
                 hips.rotation=Quaternion.AngleAxis(-correction*AttackLayerWeight,transform.up)*hips.rotation;
             }
         }
-        if (IsAttacking)
+        if (IsAttacking && !guardianStyleActive)
         {
             // A short weight shift gives the swing a visible step without the oversized lunge.
             float bend=Mathf.Sin(Mathf.PI*Progress)*AttackLayerWeight;
@@ -172,7 +212,7 @@ public sealed class AadthiKatanaCombat : MonoBehaviour
                     leftUpperArm.rotation=Quaternion.Slerp(Quaternion.identity,Quaternion.FromToRotation(current,desired),bend*.65f)*leftUpperArm.rotation;
             }
         }
-        if(IsAttacking && movement.animator)
+        if(IsAttacking && !guardianStyleActive && movement.animator)
         {
             var reachMotion=movement.animator.GetComponent<AadthiKatanaReach>();
             if(reachMotion)reachMotion.ApplyCombatCut(Progress,rightSlash,AttackLayerWeight);

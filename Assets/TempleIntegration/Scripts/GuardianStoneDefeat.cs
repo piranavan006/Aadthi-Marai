@@ -9,6 +9,24 @@ public static class GuardianStoneDefeat
     const int BandCount = 4;
     const float DebrisLifetime = 18f;
 
+    // Break the shell at its original transform: the stone itself never walks or tilts.
+    public static void ShatterInPlace(Transform statue, int side)
+    {
+        if (!statue) return;
+        GuardianStoneAudio.Play(statue, GuardianStoneAudio.Cue.Break);
+        AadthiEncounterAudio.Play(statue.position, AadthiEncounterAudio.Cue.StoneBreak, .8f);
+        var filter = statue.GetComponent<MeshFilter>();
+        var source = statue.GetComponent<MeshRenderer>();
+        if (filter && source && filter.sharedMesh && filter.sharedMesh.isReadable)
+        {
+            var appearance = new MaterialPropertyBlock();
+            source.GetPropertyBlock(appearance);
+            CreateFragments(statue, filter.sharedMesh, source.sharedMaterials, appearance, side);
+        }
+        foreach (var renderer in statue.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
+        foreach (var light in statue.GetComponentsInChildren<Light>(true)) light.enabled = false;
+    }
+
     public static IEnumerator Collapse(Transform statue, int side)
     {
         if (!statue) yield break;

@@ -11,6 +11,9 @@ public sealed class AadthiBladeWeather : MonoBehaviour
     AudioSource wind, thunder, rainfall;
     AudioClip windClip, thunderClip, rainClip;
     LineRenderer lightning;
+    readonly LineRenderer[] bladeBranches = new LineRenderer[3];
+    Light bladeFlash;
+    float bladeFlashUntil;
     bool originalFog, restoring, restored, destroying, persistent, sheltered;
     FogMode originalFogMode;
     Color originalFogColor, sunColor, skyTint;
@@ -101,8 +104,11 @@ public sealed class AadthiBladeWeather : MonoBehaviour
         if (rain) { var emission = rain.emission; emission.rateOverTime = sheltered ? 0f : 240f * weight; }
         if (wind) wind.volume = .27f * weight;
         // The temple keeps the distant thunder but has no audible rainfall indoors.
-        if (rainfall) rainfall.volume = insideHall ? 0f : (sheltered ? .34f : .52f) * weight;
+        if (rainfall) rainfall.volume = insideHall ? 0f : (sheltered ? .22f : .35f) * weight;
         if (lightning) lightning.enabled = Time.time < lightningUntil && !restoring;
+        float bladeFlashWeight = restoring ? 0f : Mathf.Clamp01((bladeFlashUntil - Time.time) / .55f);
+        if (bladeFlash) { bladeFlash.enabled = bladeFlashWeight > 0f; bladeFlash.intensity = 4.5f * bladeFlashWeight; }
+        for (int i = 0; i < bladeBranches.Length; i++) if (bladeBranches[i]) bladeBranches[i].enabled = bladeFlashWeight > .25f;
         if (!restoring && Time.time >= nextLightning && weight > .4f)
         {
             StrikeLightning();
@@ -125,6 +131,53 @@ public sealed class AadthiBladeWeather : MonoBehaviour
     }
 
     public void KeepStorm() { persistent = true; }
+
+    // The relic ceremony targets the held weapon, not the distant background.
+    public void StrikeBlade(Vector3 tip)
+    {
+        if (restoring || restored) return;
+        lightningUntil = Time.time + .42f;
+        bladeFlashUntil = Time.time + .55f;
+        nextLightning = Time.time + 3f;
+        if (lightning)
+        {
+            Vector3 top = tip + Vector3.up * 24f;
+            for (int i = 0; i < lightning.positionCount; i++)
+            {
+                float t = (float)i / (lightning.positionCount - 1);
+                float spread = Mathf.Sin(Mathf.PI * t) * .9f;
+                lightning.SetPosition(i, Vector3.Lerp(top, tip, t) + new Vector3(Random.Range(-spread,spread),0f,Random.Range(-spread,spread)));
+            }
+            lightning.enabled = true;
+        }
+        if (!bladeFlash)
+        {
+            var glow = new GameObject("Blade lightning flash"); glow.transform.SetParent(transform, false);
+            bladeFlash = glow.AddComponent<Light>(); bladeFlash.type = LightType.Point;
+            bladeFlash.color = new Color(.55f, .72f, 1f); bladeFlash.range = 8f;
+        }
+        bladeFlash.transform.position = tip;
+        bladeFlash.enabled = true; bladeFlash.intensity = 4.5f;
+        for (int i = 0; i < bladeBranches.Length; i++)
+        {
+            if (!bladeBranches[i])
+            {
+                var branch = new GameObject("Blade lightning branch"); branch.transform.SetParent(transform, false);
+                bladeBranches[i] = branch.AddComponent<LineRenderer>();
+                bladeBranches[i].useWorldSpace = true; bladeBranches[i].positionCount = 3;
+                bladeBranches[i].sharedMaterial = lightningMaterial;
+                bladeBranches[i].startWidth = .12f; bladeBranches[i].endWidth = .025f;
+                bladeBranches[i].startColor = bladeBranches[i].endColor = new Color(.65f,.82f,1f,.9f);
+            }
+            float angle = i * Mathf.PI * 2f / bladeBranches.Length;
+            Vector3 side = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+            bladeBranches[i].SetPosition(0, tip + Vector3.up * (2.2f + i));
+            bladeBranches[i].SetPosition(1, tip + Vector3.up * (1.4f + i * .5f) + side * .75f);
+            bladeBranches[i].SetPosition(2, tip + Vector3.up * (.6f + i * .25f) + side * 1.1f);
+            bladeBranches[i].enabled = true;
+        }
+        if (thunder && thunderClip) thunder.PlayOneShot(thunderClip,1f);
+    }
 
     public void Finish()
     {

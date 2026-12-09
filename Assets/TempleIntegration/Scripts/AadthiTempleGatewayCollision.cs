@@ -17,6 +17,7 @@ public static class AadthiTempleGatewayCollision
     static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         if (scene.name != "JungleSanctuary_Temple") return;
+        EnsureSidePassagesClosed();
         var roots = scene.GetRootGameObjects();
         foreach (var root in roots)
         foreach (var wall in root.GetComponentsInChildren<BoxCollider>(true))
@@ -64,6 +65,25 @@ public static class AadthiTempleGatewayCollision
             AddBox(collisionRoot.transform, "Gateway jamb left", bounds.center - Vector3.right * x, size, renderer.gameObject.layer);
             AddBox(collisionRoot.transform, "Gateway jamb right", bounds.center + Vector3.right * x, size, renderer.gameObject.layer);
         }
+    }
+
+    public static void EnsureSidePassagesClosed()
+    {
+        if (SceneManager.GetActiveScene().name != "JungleSanctuary_Temple" || GameObject.Find("AADTHI - Sealed side breaches")) return;
+        Renderer source = null;
+        foreach (var r in Object.FindObjectsByType<MeshRenderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+            if (r.name == "Breached outer wall • northern remaining section") { source = r; break; }
+        var root = new GameObject("AADTHI - Sealed side breaches");
+        foreach (float x in new[] { -172.4f, -347.6f })
+        {
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.name = "Rebuilt side passage wall";
+            wall.transform.SetParent(root.transform, false);
+            wall.transform.position = new Vector3(x, 4.1f, 317f);
+            wall.transform.localScale = new Vector3(1.65f, 7.2f, 8.2f);
+            if (source && source.sharedMaterial) wall.GetComponent<Renderer>().sharedMaterial = source.sharedMaterial;
+        }
+        Physics.SyncTransforms();
     }
 
     static void AddBox(Transform root, string name, Vector3 center, Vector3 size, int layer)

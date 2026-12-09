@@ -42,7 +42,7 @@ public sealed class AadthiGameSettings : MonoBehaviour
     }
     void Update()
     {
-        if (!menu || isRestarting) return;
+        if (!menu || isRestarting || AadthiMarai.GuardianAI.GuardianConversationUI.BlocksPauseMenu) return;
         bool canShow=!map || !map.IsOpen;
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame && canShow)
         {
@@ -196,10 +196,11 @@ public sealed class AadthiGameSettings : MonoBehaviour
         Label(menuRect,"BackgroundTitle","BACKGROUND SOUND",new Vector2(.5f,1),new Vector2(-58,-205),new Vector2(180,24),16,TextAlignmentOptions.MidlineLeft);
         backgroundValue=Label(menuRect,"BackgroundValue","",new Vector2(.5f,1),new Vector2(108,-205),new Vector2(58,24),16,TextAlignmentOptions.Right);
         backgroundSlider=CreateVolumeSlider(menuRect,"BackgroundSoundSlider",-239,190f);
+        backgroundSlider.maxValue=AadthiForestRiver.MaximumBackgroundVolume;
         backgroundSlider.GetComponent<RectTransform>().anchoredPosition=new Vector2(-37f,-239f);
         var mute=CreateButton(menuRect,"BackgroundMuteButton","",new Vector2(.5f,1),new Vector2(100,-239),new Vector2(64,32),ToggleBackgroundMute);
         backgroundMuteLabel=Label(mute.transform,"Label","",new Vector2(.5f,.5f),Vector2.zero,new Vector2(64,32),13,TextAlignmentOptions.Center);
-        float savedBackground=Mathf.Clamp01(PlayerPrefs.GetFloat(AadthiForestRiver.BackgroundVolumePreference,AadthiForestRiver.DefaultBackgroundVolume));
+        float savedBackground=Mathf.Clamp(PlayerPrefs.GetFloat(AadthiForestRiver.BackgroundVolumePreference,AadthiForestRiver.DefaultBackgroundVolume),0f,AadthiForestRiver.MaximumBackgroundVolume);
         backgroundSlider.SetValueWithoutNotify(savedBackground);UpdateBackgroundLabel(savedBackground);
         backgroundSlider.onValueChanged.AddListener(SetBackgroundVolume);
         CreateButton(menuRect,"ResumeButton","RESUME",new Vector2(.5f,1),new Vector2(0,-300),new Vector2(264,50),CloseMenu);
@@ -303,7 +304,7 @@ public sealed class AadthiGameSettings : MonoBehaviour
     void UpdateMusicLabel(float value){if(musicValue)musicValue.text=Mathf.RoundToInt(value*100f)+"%";}
     void SetBackgroundVolume(float value)
     {
-        value=Mathf.Clamp01(value);
+        value=Mathf.Clamp(value,0f,AadthiForestRiver.MaximumBackgroundVolume);
         PlayerPrefs.SetFloat(AadthiForestRiver.BackgroundVolumePreference,value);
         if(value>.001f)PlayerPrefs.SetFloat("AM.Royal.BackgroundSound.Last",value);
         UpdateBackgroundLabel(value);
@@ -317,7 +318,7 @@ public sealed class AadthiGameSettings : MonoBehaviour
     {
         if(!backgroundSlider)return;
         backgroundSlider.value=backgroundSlider.value>.001f?0f:
-            Mathf.Clamp(PlayerPrefs.GetFloat("AM.Royal.BackgroundSound.Last",AadthiForestRiver.DefaultBackgroundVolume),.01f,1f);
+            Mathf.Clamp(PlayerPrefs.GetFloat("AM.Royal.BackgroundSound.Last",AadthiForestRiver.DefaultBackgroundVolume),.01f,AadthiForestRiver.MaximumBackgroundVolume);
     }
     static UnityEngine.UI.Slider CreateVolumeSlider(Transform parent,string name,float y,float width=264f)
     {
