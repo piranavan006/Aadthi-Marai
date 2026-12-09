@@ -15,6 +15,7 @@ public class AadthiFollowCamera : MonoBehaviour
     {
         if(cinematicViewHeld)return;
         cinematicPosition=transform.position;cinematicRotation=transform.rotation;cinematicViewHeld=true;
+        HideHeroForCloseCamera(false);
     }
     public void ReleaseCinematicView()
     {
@@ -23,6 +24,21 @@ public class AadthiFollowCamera : MonoBehaviour
         // control does not immediately snap the camera to its old distance.
         currentDistance=Vector3.Distance(smoothedFocus,cinematicPosition);
         distanceVelocity=0f;cinematicViewHeld=false;
+    }
+    public void ResumeCinematicView(Vector3 position,Quaternion rotation)
+    {
+        if(!target)return;
+        if(!initialized)InitializeOrbit();
+        // Adopt the returned shot without resetting the orbit to the hero's
+        // new facing direction after a cinematic turn.
+        smoothedFocus=FocusPoint;followVelocity=Vector3.zero;
+        verticalGoal=smoothedFocus.y;verticalVelocity=0f;
+        yaw=rotation.eulerAngles.y;
+        pitch=Mathf.Clamp(Mathf.DeltaAngle(0f,rotation.eulerAngles.x),minimumPitch,maximumPitch);
+        currentDistance=Vector3.Distance(smoothedFocus,position);distanceVelocity=0f;
+        chamberAvoidance=0f;hasChamberViewYaw=false;
+        cinematicPosition=position;cinematicRotation=rotation;cinematicViewHeld=false;
+        transform.SetPositionAndRotation(position,rotation);
     }
     public void CaptureCursor() { Cursor.lockState = CursorLockMode.Locked; Cursor.visible = false; ownsCursor = true; skipNextLook = true; }
     public Transform target;
@@ -144,7 +160,7 @@ public class AadthiFollowCamera : MonoBehaviour
         foreach (var hit in Physics.SphereCastAll(focus, CameraRadius(), backwards, distance,
                                                  obstructionLayers, QueryTriggerInteraction.Ignore))
         {
-            if (!hit.transform || hit.transform == target || hit.transform.IsChildOf(target)) continue;
+            if (!hit.transform || hit.transform == target || hit.transform.IsChildOf(target) || hit.transform.name=="Clue entrance safety boundary") continue;
             clear = Mathf.Min(clear, Mathf.Max(.25f, hit.distance - .05f));
         }
         // The approach below the mountain gate drops sharply.  On this open
@@ -209,7 +225,7 @@ public class AadthiFollowCamera : MonoBehaviour
     bool CameraOverlapsGeometry(Vector3 position)
     {
         foreach(var hit in Physics.OverlapSphere(position,CameraRadius(),obstructionLayers,QueryTriggerInteraction.Ignore))
-            if(hit && hit.transform!=target && !hit.transform.IsChildOf(target))return true;
+            if(hit && hit.transform!=target && !hit.transform.IsChildOf(target) && hit.transform.name!="Clue entrance safety boundary")return true;
         return false;
     }
 
@@ -372,27 +388,9 @@ public class AadthiFollowCamera : MonoBehaviour
             smoothedFocus = Vector3.MoveTowards(focus, smoothedFocus, .75f);
         Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
         float visibleDistance = ClearDistance(smoothedFocus, rotation);
-        const float bodyClearance = 1.8f;
-        // The doorway and its narrow approach need the same stable orbit as
-        // the room: zoom in against walls instead of swinging around the hero.
-        Vector3 heroPosition=target.position;
-        bool inClueChamber = AadthiClueChamberDoor.ContainsPoint(heroPosition) ||
-            (heroPosition.x>-117f && heroPosition.x<-91f && Mathf.Abs(heroPosition.z-515.5f)<11.2f && heroPosition.y>-.5f && heroPosition.y<7.4f);
+        // Obstructions may change distance, but never replace the player's
+        // chosen yaw with a different camera angle.
         chamberAvoidance=0f;hasChamberViewYaw=false;
-        bool nearDoor=NearTempleDoor(focus);
-        if (visibleDistance < bodyClearance && !inClueChamber && !nearDoor)
-        {
-            // Try another view around the hero before moving inside them.
-            float best = visibleDistance;
-            foreach (float angle in AvoidanceAngles)
-            {
-                Quaternion candidate = Quaternion.Euler(pitch, yaw + angle, 0f);
-                float clear = ClearDistance(smoothedFocus, candidate);
-                if (clear > best) { best = clear; rotation = candidate; }
-                if (clear >= bodyClearance) break;
-            }
-            visibleDistance = best;
-        }
         if(visibleDistance<currentDistance){currentDistance=visibleDistance;distanceVelocity=0;}
         else currentDistance=Mathf.SmoothDamp(currentDistance,visibleDistance,ref distanceVelocity,
                                               obstructionReturnTime,Mathf.Infinity,dt);
@@ -406,12 +404,14 @@ public class AadthiFollowCamera : MonoBehaviour
             Vector3 previous=transform.position;
             if(!CameraOverlapsGeometry(previous) && Vector3.Distance(previous,smoothedFocus)<distance+2f)
             {
-                Vector3 look=smoothedFocus-previous;
-                if(look.sqrMagnitude>.001f){transform.SetPositionAndRotation(previous,Quaternion.LookRotation(look,Vector3.up));HideHeroForCloseCamera(false);UpdateRockVisibility(previous,focus);return;}
+                transform.SetPositionAndRotation(previous,rotation);
+                HideHeroForCloseCamera(false);UpdateRockVisibility(previous,focus);return;
             }
         }
         // If completely enclosed, don't render the inside of the character.
-        HideHeroForCloseCamera(heroHiddenForCamera ? currentDistance < 1.35f : currentDistance < 1.1f);
+        // A nearby prop should not turn the game into a first-person view.
+        // Hide the mesh only when the camera is actually inside the avatar.
+        HideHeroForCloseCamera(heroHiddenForCamera ? currentDistance < .65f : currentDistance < .50f);
         transform.SetPositionAndRotation(destination, rotation);
         UpdateRockVisibility(destination,focus);
     }

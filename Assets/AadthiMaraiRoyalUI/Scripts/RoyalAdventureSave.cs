@@ -96,6 +96,7 @@ public sealed class RoyalCheckpointData {
  public bool hasLightningUses;
  public int lightningUses;
  public bool bridgeClue,outerGateSolved,hasKeyPosition,firstPuzzleSolved,muralPuzzleSolved,mountainFootCheckpoint,chapterOneComplete;
+ public bool clueSymbolCollected,clueSymbolPlaced;
  public Vector3 keyPosition;
  public string mission;
  public bool ziplineCheckpoint;
@@ -109,6 +110,7 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
  string playerId;
  RoyalCheckpointData pending;
  bool firstPuzzleSolved,savePending,restoreRiverPending,restoreMuralPending,mountainFootReached,ziplineReached,ziplinePending,chapterComplete,restoreChapterPending;
+ bool restoreSymbolPending,restoredSymbolCollected,restoredSymbolPlaced;
  float checkpointNoticeUntil;
  [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
  static void Register(){UnityEngine.SceneManagement.SceneManager.sceneLoaded-=Install;UnityEngine.SceneManagement.SceneManager.sceneLoaded+=Install;}
@@ -165,6 +167,8 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
    if(pending.outerGateSolved){var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();if(gate)gate.RestoreSolved();}
    if(firstPuzzleSolved)restoreRiverPending=true;
    if(pending.muralPuzzleSolved)restoreMuralPending=true;
+   restoredSymbolCollected=pending.clueSymbolCollected;restoredSymbolPlaced=pending.clueSymbolPlaced;
+   restoreSymbolPending=restoredSymbolCollected || restoredSymbolPlaced;
    mountainFootReached=pending.mountainFootCheckpoint;ziplineReached=pending.ziplineCheckpoint;
    chapterComplete=pending.chapterOneComplete;restoreChapterPending=chapterComplete;
    pending=null;
@@ -191,6 +195,7 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
    if(chamber&&mural&&chamber.RestoreBroken()){mural.RestoreSolved();restoreMuralPending=false;}
   }
   if(restoreChapterPending){var clue=UnityEngine.Object.FindAnyObjectByType<AadthiMarkedClue>();if(clue){clue.RestoreRecorded();restoreChapterPending=false;}}
+  if(restoreSymbolPending){var clue=UnityEngine.Object.FindAnyObjectByType<AadthiMarkedClue>();if(clue){clue.RestoreSymbolProgress(restoredSymbolCollected,restoredSymbolPlaced);restoreSymbolPending=false;}}
   if(savePending&&SaveIfSafe()){
    savePending=false;
    if(ziplinePending){ziplinePending=false;checkpointNoticeUntil=Time.unscaledTime+4f;}
@@ -202,10 +207,10 @@ public sealed class RoyalAdventureCheckpoint : MonoBehaviour {
   if(!hero||hero.IsDead||(!allowMenu&&hero.UiInputBlocked)||!health||health.IsDefeated||!controller||!controller.enabled||!controller.isGrounded||!Finite(transform.position))return false;
   // Temporary runs retain a death checkpoint in memory, but never write a save.
   if(!ziplinePending&&((!firstPuzzleSolved&&!mountainFootReached&&!ziplineReached)||string.IsNullOrWhiteSpace(playerId)||RoyalAdventureSaveStore.IsTemporarySlot(playerId)))return false;
-  var medkit=GetComponent<AadthiMedkit>();var lightning=GetComponent<AadthiLightningPower>();var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();var mural=UnityEngine.Object.FindAnyObjectByType<AadthiClueMuralPuzzle>();
+  var medkit=GetComponent<AadthiMedkit>();var lightning=GetComponent<AadthiLightningPower>();var gate=UnityEngine.Object.FindAnyObjectByType<AadthiTempleOuterGatePuzzle>();var mural=UnityEngine.Object.FindAnyObjectByType<AadthiClueMuralPuzzle>();var clue=UnityEngine.Object.FindAnyObjectByType<AadthiMarkedClue>();
   var data=new RoyalCheckpointData{hasPosition=true,position=transform.position,rotation=transform.rotation,health=ziplinePending?Mathf.Max(health.CurrentHealth,health.maximumHealth*.5f):health.CurrentHealth,
    medkits=medkit?medkit.Count:0,hasLightningUses=true,lightningUses=lightning?lightning.UsesRemaining:AadthiLightningPower.MaximumUses,bridgeClue=medkit&&medkit.HasBridgeClue,outerGateSolved=gate&&gate.Solved,
-   mission=TempleGuardianMission.CaptureCheckpointProgress(),hasKeyPosition=TempleGuardianMission.CheckpointHasKeyPosition,keyPosition=TempleGuardianMission.CheckpointKeyPosition,firstPuzzleSolved=firstPuzzleSolved,muralPuzzleSolved=mural&&mural.Solved,mountainFootCheckpoint=mountainFootReached,chapterOneComplete=chapterComplete,
+   mission=TempleGuardianMission.CaptureCheckpointProgress(),hasKeyPosition=TempleGuardianMission.CheckpointHasKeyPosition,keyPosition=TempleGuardianMission.CheckpointKeyPosition,firstPuzzleSolved=firstPuzzleSolved,muralPuzzleSolved=mural&&mural.Solved,clueSymbolCollected=clue&&clue.SymbolCollected,clueSymbolPlaced=clue&&clue.SymbolPlaced,mountainFootCheckpoint=mountainFootReached,chapterOneComplete=chapterComplete,
    ziplineCheckpoint=ziplineReached||ziplinePending};
   if(ziplinePending){
    ziplineReached=true;

@@ -14,10 +14,10 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
     GameObject stone;
     Transform rollingVisual;
     Mesh stoneMesh;
-    AudioSource audioSource;
+    AudioSource audioSource, rollingSource;
     AudioClip rumble;
-    AudioClip rollingImpact;
-    float nextRollingImpact;
+    AudioClip rollingImpact, rollingStone;
+    float nextRollingImpact, nextRollingStone;
     float remainingWarning, travelled, distanceFrom, distanceTo, rollSpeed;
     bool started, finished;
 
@@ -35,7 +35,9 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
         hero = FindFirstObjectByType<AadthiHeroMovement>();
         health = hero ? hero.GetComponent<JungleHealth>() : null;
         audioSource = gameObject.AddComponent<AudioSource>();
-        audioSource.spatialBlend = .75f; audioSource.maxDistance = 65f; audioSource.volume = .65f; audioSource.loop = true;
+        audioSource.spatialBlend = 1f; audioSource.minDistance = 15f; audioSource.maxDistance = 80f;
+        audioSource.volume = .85f; audioSource.loop = true;
+        EnsureRollingAudio();
         const int sampleRate = 22050, count = sampleRate * 2;
         var samples = new float[count]; var rng = new System.Random(9271); float smooth = 0f;
         for (int i = 0; i < count; i++) {
@@ -48,11 +50,28 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
         rollingImpact=Resources.Load<AudioClip>("RealisticSfx/StoneImpact");
     }
 
+    void EnsureRollingAudio()
+    {
+        if(!rollingSource)
+        {
+            var existing=transform.Find("Cave boulder rolling audio");
+            var sound=existing ? existing.gameObject : new GameObject("Cave boulder rolling audio");
+            if(!existing)sound.transform.SetParent(transform,false);
+            rollingSource=sound.GetComponent<AudioSource>();
+            if(!rollingSource)rollingSource=sound.AddComponent<AudioSource>();
+            rollingSource.playOnAwake=false;rollingSource.spatialBlend=1f;
+            rollingSource.minDistance=15f;rollingSource.maxDistance=80f;rollingSource.volume=.9f;
+        }
+        if(!rollingStone)rollingStone=Resources.Load<AudioClip>("RealisticSfx/StoneMove");
+    }
+
     void Update()
     {
+        EnsureRollingAudio();
         if (finished || route == null || !hero || !health || hero.IsDead || health.IsDefeated) return;
-        if (hero.UiInputBlocked) { if (audioSource && audioSource.isPlaying) audioSource.Pause(); return; }
+        if (hero.UiInputBlocked) { if (audioSource && audioSource.isPlaying) audioSource.Pause(); if(rollingSource && rollingSource.isPlaying)rollingSource.Pause(); return; }
         if (started && audioSource && !audioSource.isPlaying) audioSource.UnPause();
+        if (started && rollingSource && !rollingSource.isPlaying) rollingSource.UnPause();
         if (!started) {
             Vector3 p = hero.transform.position;
             // Each direction gets a warning while already close to a refuge.
@@ -66,6 +85,12 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
         }
         // The warning is audible, but the stone only appears when it starts moving.
         if (!stone) CreateStone();
+        if(rollingStone && rollingSource && Time.time>=nextRollingStone)
+        {
+            rollingSource.pitch=Random.Range(.78f,.94f);
+            rollingSource.PlayOneShot(rollingStone,.85f);
+            nextRollingStone=Time.time+Random.Range(.58f,.83f);
+        }
         if(rollingImpact && Time.time>=nextRollingImpact)
         {
             audioSource.PlayOneShot(rollingImpact,.6f);
@@ -147,7 +172,7 @@ public sealed class AadthiCaveRollingBoulder : MonoBehaviour
 
     void Finish()
     {
-        finished = true; if (stone) Destroy(stone); if (audioSource) audioSource.Stop();
+        finished = true; if (stone) Destroy(stone); if (audioSource) audioSource.Stop(); if(rollingSource)rollingSource.Stop();
     }
 
     void OnGUI()

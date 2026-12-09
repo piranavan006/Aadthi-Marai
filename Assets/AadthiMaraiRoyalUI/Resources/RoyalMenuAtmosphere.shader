@@ -67,57 +67,70 @@ Shader "Aadthi/Royal Menu Atmosphere"
                 return 1.0 - smoothstep(.30, 1.0, dot(p, p));
             }
 
+            float protectedBox(float2 uv, float2 lo, float2 hi)
+            {
+                float2 edge = min(uv - lo, hi - uv);
+                return smoothstep(-.008, 0.0, min(edge.x, edge.y));
+            }
+
+            float cloudMask(float2 uv)
+            {
+                float sky = saturate(region(uv, float2(.115, .805), float2(.095, .085)) +
+                                     region(uv, float2(.355, .820), float2(.115, .085)));
+                // Protect the complete stepped silhouette and its hill, including
+                // the corners which the previous elliptical exclusion missed.
+                float temple = protectedBox(uv, float2(.120, .630), float2(.290, .880));
+                float2 moonUV = (uv - float2(.275, .883)) / float2(.041, .065);
+                float moon = 1.0 - smoothstep(1.0, 1.25, dot(moonUV, moonUV));
+                return sky * (1.0 - temple) * (1.0 - moon);
+            }
+
+            fixed4 driftingCloud(float2 uv, float offset, fixed4 original)
+            {
+                float2 sampleUV = clamp(uv + float2(offset, 0), .001, .999);
+                // A cloud sample must also be sky. It cannot drag pixels from
+                // the fixed temple or moon into the surrounding cloud layer.
+                float valid = smoothstep(.04, .35, cloudMask(sampleUV));
+                return lerp(original, tex2D(_MainTex, sampleUV), valid);
+            }
+
             fixed4 frag(v2f input) : SV_Target
             {
                 float2 uv = input.uv;
                 float t = _MenuTime;
-                // The existing painted branches bend gently at the upper edges.
-                float foliage = saturate(region(uv, float2(.070, .940), float2(.16, .15)) +
-                                         region(uv, float2(.705, .925), float2(.18, .15)));
-                float2 bend = foliage * float2(.008 * sin(t * .95 + uv.y * 13.0),
-                                               .002 * sin(t * .70 + uv.x * 11.0));
-                fixed4 painted = tex2D(_MainTex, clamp(uv + bend, .001, .999));
+                // Architecture, rocks, trees and shorelines always use their
+                // original coordinates. Only the isolated sky layer can scroll.
+                fixed4 painted = tex2D(_MainTex, uv);
 
-                // Restrict the flow to cool, bright water within the painted falls.
-                // A small displacement keeps nearby rock edges from stretching.
-                float leftFall = region(uv, float2(.270, .585), float2(.036, .100));
-                float rightFall = region(uv, float2(.719, .475), float2(.028, .080));
-                float stream = region(uv, float2(.785, .230), float2(.105, .055));
-                float waterHue = smoothstep(-.01, .018, painted.b - painted.r);
-                float waterLight = smoothstep(.025, .10, max(painted.g, painted.b));
-                float water = saturate(leftFall + rightFall + stream * .85) * waterHue * waterLight;
+                // Flowing highlights stay inside the narrow water channels.
+                // Moving the whole painted image here also moved its stone ledges.
+                float leftFall = region(uv, float2(.269, .585), float2(.016, .058));
+                float rightFall = region(uv, float2(.722, .457), float2(.016, .043));
+                float stream = region(uv, float2(.779, .226), float2(.042, .026));
+                float upperCascade = region(uv, float2(.716, .322), float2(.022, .014));
+                float waterHue = smoothstep(.015, .065, painted.b - painted.r);
+                float waterLight = smoothstep(.075, .24, max(painted.g, painted.b));
+                float water = saturate(leftFall + rightFall + upperCascade + stream * .85) * waterHue * waterLight;
                 if (water > .001)
                 {
-                    float phase = frac(t * .30);
-                    float phase2 = frac(phase + .5);
-                    float blend = abs(phase * 2.0 - 1.0);
-                    float drift = .00035 * sin(uv.y * 45.0 + t * 1.5);
-                    float2 flow = float2(drift + stream * .001, .014);
-                    fixed4 a = tex2D(_MainTex, clamp(uv + flow * (phase - .5), .001, .999));
-                    fixed4 b = tex2D(_MainTex, clamp(uv + flow * (phase2 - .5), .001, .999));
-                    painted = lerp(painted, lerp(a, b, blend), water * .45);
-
                     // Moving highlights travel down the falls without shifting
                     // their painted outlines or the rocks behind them.
-                    float fallWave = sin(uv.y * 105.0 + t * 4.2 + sin(uv.x * 90.0) * .35);
-                    float streamWave = sin(uv.y * 48.0 + uv.x * 65.0 + t * 3.0);
+                    float fallWave = sin(uv.y * 165.0 + t * 4.2 + sin(uv.x * 90.0) * .35);
+                    float streamWave = sin(uv.y * 78.0 + uv.x * 65.0 + t * 3.0);
                     float wave = lerp(fallWave, streamWave, saturate(stream));
-                    painted.rgb *= 1.0 + wave * water * .34;
+                    painted.rgb *= 1.0 + wave * water * .15;
                 }
 
                 // Clouds drift in one direction; the moon and temple stay fixed.
-                float cloud = saturate(region(uv, float2(.115, .805), float2(.095, .085)) +
-                                       region(uv, float2(.355, .820), float2(.115, .085)));
-                cloud *= 1.0 - region(uv, float2(.275, .880), float2(.065, .095));
-                cloud *= 1.0 - region(uv, float2(.205, .780), float2(.060, .150));
+                float cloud = cloudMask(uv) * smoothstep(0.0, .018, painted.b - painted.g);
                 if (cloud > .001)
                 {
-                    float phase = frac(t * .105);
+                    float phase = frac(t * .055);
                     float phase2 = frac(phase + .5);
                     float blend = abs(phase * 2.0 - 1.0);
-                    fixed4 a = tex2D(_MainTex, clamp(uv + float2(phase * .065, 0), .001, .999));
-                    fixed4 b = tex2D(_MainTex, clamp(uv + float2(phase2 * .065, 0), .001, .999));
-                    painted = lerp(painted, lerp(a, b, blend), cloud * .85);
+                    fixed4 a = driftingCloud(uv, phase * .018, painted);
+                    fixed4 b = driftingCloud(uv, phase2 * .018, painted);
+                    painted = lerp(painted, lerp(a, b, blend), cloud * .70);
                 }
 
                 fixed4 color = (painted + _TextureSampleAdd) * input.color;

@@ -86,7 +86,7 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
         if(triggered && !won && barrier && !barrier.activeSelf && gateAngle<25f)barrier.SetActive(true);
         gateAngle=Mathf.MoveTowards(gateAngle,triggered&&!won?0f:100f,100f*Time.deltaTime);SetGate(gateAngle);
         // Start the wave as the hero enters the climb, after the gate fight.
-        if(won&&!boulderSpawned && p.z>95.5f && p.z<105f && p.x>-277f && p.x<-247f && p.y>2f && p.y<13f)
+        if(won && !boulderSpawned && IsOnMountainAscent(p))
         {
             boulderSpawned=true;nextBoulderAt=Time.time;
         }
@@ -97,6 +97,25 @@ public sealed class AadthiMountainSkeletonEncounter : MonoBehaviour
             rock.AddComponent<AadthiMountainBoulder>().Initialize(hero,mountain,bouldersLaunched);
             bouldersLaunched++;nextBoulderAt=Time.time+3.4f;
         }
+    }
+    // The climb follows a switchback: measure against the uphill path instead
+    // of a small rectangular strip that players can accidentally miss.
+    static bool IsOnMountainAscent(Vector3 position)
+    {
+        Vector3[] path={new Vector3(-260f,3.44f,96f),new Vector3(-285f,13f,110f),
+                        new Vector3(-240f,25f,124f),new Vector3(-280f,40f,138f)};
+        for(int i=0;i<path.Length-1;i++)
+        {
+            Vector3 a=path[i],b=path[i+1];
+            Vector2 start=new Vector2(a.x,a.z), delta=new Vector2(b.x-a.x,b.z-a.z);
+            Vector2 offset=new Vector2(position.x-a.x,position.z-a.z);
+            float t=Vector2.Dot(offset,delta)/delta.sqrMagnitude;
+            if(t<(i==0?.035f:0f) || t>1f) continue;
+            if((offset-delta*t).sqrMagnitude>9f*9f) continue;
+            float expectedHeight=Mathf.Lerp(a.y,b.y,t);
+            if(position.y>=expectedHeight-5f && position.y<=expectedHeight+6f) return true;
+        }
+        return false;
     }
     void SetGate(float a){if(leftGate)leftGate.localRotation=Quaternion.Euler(0,-a,0);if(rightGate)rightGate.localRotation=Quaternion.Euler(0,a,0);}
     bool PrepareBendSpawnPoints()

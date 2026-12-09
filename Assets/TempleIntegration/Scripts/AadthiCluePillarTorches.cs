@@ -50,8 +50,10 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
             var flame=root.Find("Pillar flame");
             var outer=flame?flame.Find("Outer fire"):null;var inner=flame?flame.Find("Fire core"):null;
             var lightTransform=flame?flame.Find("Pillar torch light"):null;
+            var torchLight=lightTransform?lightTransform.GetComponent<Light>():null;
+            if(torchLight)torchLight.range=8f;
             sconces.Add(new Sconce{basePosition=root.position,flame=flame?flame.gameObject:null,
-                outer=outer,inner=inner,light=lightTransform?lightTransform.GetComponent<Light>():null,start=-1});
+                outer=outer,inner=inner,light=torchLight,start=-1});
         }
         if(placed && placementIndex>=0 && placementIndex<sconces.Count)
         {
@@ -106,7 +108,7 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
                 s.outer=Part(PrimitiveType.Sphere,"Outer fire",s.flame.transform,Vector3.zero,new Vector3(.18f,.30f,.18f),outer);
                 s.inner=Part(PrimitiveType.Sphere,"Fire core",s.flame.transform,new Vector3(0,-.03f,0),new Vector3(.10f,.19f,.10f),inner);
                 var lamp=new GameObject("Pillar torch light");lamp.transform.SetParent(s.flame.transform,false);
-                s.light=lamp.AddComponent<Light>();s.light.type=LightType.Point;s.light.range=6.3f;s.light.intensity=0;s.light.color=new Color(1f,.47f,.14f);s.light.shadows=LightShadows.None;
+                s.light=lamp.AddComponent<Light>();s.light.type=LightType.Point;s.light.range=8f;s.light.intensity=0;s.light.color=new Color(1f,.47f,.14f);s.light.shadows=LightShadows.None;
                 s.flame.SetActive(false);
             }
             sconces.Add(s);
@@ -177,7 +179,7 @@ public sealed class AadthiCluePillarTorches : MonoBehaviour
             if(s.start<0)continue;
             float strength=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.4f,Time.time-s.start));
             float flicker=Mathf.PerlinNoise(Time.time*5f,i*2.13f);
-            if(s.light)s.light.intensity=strength*(.65f+.16f*flicker);
+            if(s.light)s.light.intensity=strength*(1.0f+.20f*flicker);
             if(s.outer)s.outer.localScale=new Vector3(.16f,.25f+.06f*flicker,.16f)*strength;
             if(s.inner)s.inner.localScale=new Vector3(.09f,.17f+.04f*flicker,.09f)*strength;
         }

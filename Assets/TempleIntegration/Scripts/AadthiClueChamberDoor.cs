@@ -66,6 +66,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         activeChamber=this;
         if(barrier && !barrier.enabled)broken=true;
         SceneManager.sceneLoaded-=OnSceneLoaded;SceneManager.sceneLoaded+=OnSceneLoaded;
+        ReconnectDoorWheels();
         // Runtime-created lights survive a script reload; reconnect the list.
         roomLights.Clear();
         RepairChamberMaterials();
@@ -74,7 +75,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
             if(child.name=="Warm chamber bounce light")
             {
                 var lamp=child.GetComponent<Light>();
-                if(lamp){lamp.range=12f;roomLights.Add(lamp);}
+                if(lamp){lamp.range=13.5f;lamp.color=new Color(1f,.56f,.25f);roomLights.Add(lamp);}
             }
     }
     void RepairChamberMaterials()
@@ -244,7 +245,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         {
             var lamp=new GameObject("Warm chamber bounce light");lamp.transform.SetParent(transform,false);
             lamp.transform.position=new Vector3(-108f+i*6f,4.75f,DoorZ);
-            var light=lamp.AddComponent<Light>();light.type=LightType.Point;light.range=12f;light.intensity=0f;light.color=new Color(1f,.62f,.33f);light.shadows=LightShadows.None;roomLights.Add(light);
+            var light=lamp.AddComponent<Light>();light.type=LightType.Point;light.range=13.5f;light.intensity=0f;light.color=new Color(1f,.56f,.25f);light.shadows=LightShadows.None;roomLights.Add(light);
         }
     }
     static GameObject Cube(string name, Transform parent, Vector3 pos, Vector3 scale, Material mat, bool solid)
@@ -289,7 +290,7 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         if (floorStone && floorStone.HasProperty("_BaseColor")) floorStone.SetColor("_BaseColor", stoneTint);
         if(chamberStone && chamberStone.HasProperty("_EmissionColor"))chamberStone.SetColor("_EmissionColor",cameraInside ? (lit?new Color(.12f,.085f,.05f):new Color(.045f,.035f,.025f)) : Color.black);
         if(floorStone && floorStone.HasProperty("_EmissionColor"))floorStone.SetColor("_EmissionColor",cameraInside ? (lit?new Color(.27f,.20f,.13f):new Color(.10f,.075f,.05f)) : Color.black);
-        foreach(var light in roomLights)if(light)light.intensity=Mathf.MoveTowards(light.intensity,lit?1.5f:.65f,Time.deltaTime*1.8f);
+        foreach(var light in roomLights)if(light)light.intensity=Mathf.MoveTowards(light.intensity,lit?2.05f:.65f,Time.deltaTime*1.8f);
         UpdateDoorPuzzle();
         // Never dim global scene lighting: the exterior must stay visible when
         // viewed from the chamber. Once opened, the doorway stays transparent.
@@ -372,8 +373,42 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         }
         return best;
     }
+    // Unity can recreate the managed arrays during a script reload while the
+    // runtime-built door and its active symbols remain in the scene.
+    bool ReconnectDoorWheels()
+    {
+        if(!boards)boards=transform.Find("Sealed wooden door");
+        if(!boards)return false;
+        for(int i=0;i<3;i++)
+        {
+            doorWheels[i]=boards.Find("Door symbol wheel "+(i+1));
+            if(!doorWheels[i])return false;
+            wheelAngle[i]=doorWheels[i].localEulerAngles.x;
+            for(int symbol=0;symbol<3;symbol++)wheelSymbols[i,symbol]=null;
+        }
+        foreach(Transform child in boards)
+        {
+            for(int symbol=0;symbol<3;symbol++)
+            {
+                if(child.name!=wheelNames[symbol])continue;
+                for(int i=0;i<3;i++)
+                    if(Mathf.Abs(child.localPosition.z-wheelZ[i])<.05f)
+                    {
+                        wheelSymbols[i,symbol]=child.gameObject;
+                        if(child.gameObject.activeSelf)wheelValue[i]=symbol;
+                        break;
+                    }
+            }
+        }
+        for(int i=0;i<3;i++)for(int symbol=0;symbol<3;symbol++)
+            if(!wheelSymbols[i,symbol])return false;
+        return true;
+    }
     void UpdateDoorPuzzle()
     {
+        if(!doorWheels[0] || !doorWheels[1] || !doorWheels[2] ||
+           !wheelSymbols[0,0] || !wheelSymbols[1,0] || !wheelSymbols[2,0])
+            if(!ReconnectDoorWheels())return;
         for(int i=0;i<3;i++)if(doorWheels[i])
             doorWheels[i].localRotation=Quaternion.RotateTowards(doorWheels[i].localRotation,Quaternion.Euler(wheelAngle[i],0,0),300f*Time.deltaTime);
         if(IsBroken || doorOpening || !hero || hero.IsDead || hero.UiInputBlocked || Time.timeScale<=0f || Cursor.lockState!=CursorLockMode.Locked)return;
@@ -382,6 +417,8 @@ public sealed class AadthiClueChamberDoor : MonoBehaviour
         int selected=keyboard.digit1Key.wasPressedThisFrame?0:keyboard.digit2Key.wasPressedThisFrame?1:keyboard.digit3Key.wasPressedThisFrame?2:-1;
         if(selected<0 && keyboard.fKey.wasPressedThisFrame)selected=NearestDoorWheel();
         if(selected<0)return;
+        if(!wheelSymbols[selected,wheelValue[selected]] || !wheelSymbols[selected,(wheelValue[selected]+1)%3])
+            if(!ReconnectDoorWheels())return;
         wheelSymbols[selected,wheelValue[selected]].SetActive(false);
         wheelValue[selected]=(wheelValue[selected]+1)%3;
         wheelSymbols[selected,wheelValue[selected]].SetActive(true);

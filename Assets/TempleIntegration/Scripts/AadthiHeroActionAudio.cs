@@ -12,8 +12,12 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     AudioSource source, footstepSource, swingSource;
     AudioClip step, swing, hurt;
     AudioClip[] footsteps, swordSwings;
+    AudioClip[] forestSteps, forestRunningSteps, sandSteps, stoneSteps;
+    readonly RaycastHit[] surfaceHits = new RaycastHit[32];
+    enum FootSurface { Forest, Sand, Stone }
+    readonly System.Collections.Generic.List<AudioClip> normalizedFootsteps = new System.Collections.Generic.List<AudioClip>();
     Transform leftFoot, rightFoot;
-    float previousDifference, nextStepTime, distance;
+    float previousDifference, nextStepTime, distance, lastGroundedMovement = float.NegativeInfinity;
     bool trackingFeet, swingQueued;
     int lastFoot, lastClip = -1, lastSwordSwing = -1;
     int lastSwings;
@@ -35,6 +39,11 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         // Natural dirt, leaves and gravel one-shots, triggered by the animated feet.
         footsteps=Resources.LoadAll<AudioClip>("HeroFootstepsNatural");
         if(footsteps==null || footsteps.Length==0)footsteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
+        NormalizeFootsteps(footsteps);
+        forestSteps=FindFootsteps(footsteps,"leaves");
+        sandSteps=FindFootsteps(footsteps,"gravel","mud");
+        stoneSteps=Resources.LoadAll<AudioClip>("HeroFootsteps");
+        NormalizeFootsteps(stoneSteps);
         // Short recorded swishes: no metallic collision is played on a miss.
         swordSwings=Resources.LoadAll<AudioClip>("KatanaSwings");
         step=MakeEffect("Footstep fallback",0);
@@ -47,6 +56,15 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
         }
         if (health) health.onDamaged.AddListener(PlayHurt);
         if (combat) lastSwings=combat.Swings;
+    }
+    void OnEnable()
+    {
+        // Rebind after an Editor script reload as well as at first spawn.
+        // Separate short grass-and-earth recordings for the forest running gait.
+        forestRunningSteps=Resources.LoadAll<AudioClip>("ForestRunGrass");
+        if(forestRunningSteps==null || forestRunningSteps.Length==0)
+            forestRunningSteps=Resources.LoadAll<AudioClip>("HeroForestRunning");
+        NormalizeFootsteps(forestRunningSteps);
     }
     void Update()
     {
@@ -79,50 +97,135 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
             hero.IsSliding || hero.IsReactingToImpact || !(motor.isGrounded || hero.HasGroundSupport) ||
             hero.GroundSpeed < .6f)
         {
-            trackingFeet=false; lastFoot=0; distance=0f;
+            trackingFeet=false; lastFoot=0;
+            // A single uneven-ground frame must not erase a whole stride.
+            if (Time.time-lastGroundedMovement>.2f) distance=0f;
             return;
         }
         float speed=hero.GroundSpeed;
-        if (!leftFoot || !rightFoot || !hero.animator)
+        lastGroundedMovement=Time.time;
+        distance+=speed*Time.deltaTime;
+        if (leftFoot && rightFoot && hero.animator)
         {
-            // A non-humanoid rig still gets audible footsteps.
-            distance+=speed*Time.deltaTime;
-            if (distance >= (speed>3.5f ? 2f : 1.45f)) { distance=0f; PlayFootstep(speed); }
-            return;
+            Transform rig=hero.animator.transform;
+            float difference=rig.InverseTransformPoint(leftFoot.position).y - rig.InverseTransformPoint(rightFoot.position).y;
+            if (!trackingFeet) { previousDifference=difference; trackingFeet=true; }
+            else
+            {
+                const float contactThreshold=.025f;
+                int foot=0;
+                if (previousDifference > -contactThreshold && difference <= -contactThreshold) foot=-1;
+                else if (previousDifference < contactThreshold && difference >= contactThreshold) foot=1;
+                previousDifference=difference;
+                if (foot != 0 && foot != lastFoot && Time.time >= nextStepTime)
+                {
+                    lastFoot=foot; nextStepTime=Time.time+.18f; distance=0f;
+                    PlayFootstep(speed);
+                }
+            }
         }
-        Transform rig=hero.animator.transform;
-        float difference=rig.InverseTransformPoint(leftFoot.position).y - rig.InverseTransformPoint(rightFoot.position).y;
-        if (!trackingFeet) { previousDifference=difference; trackingFeet=true; return; }
-        const float contactThreshold=.025f;
-        int foot=0;
-        if (previousDifference > -contactThreshold && difference <= -contactThreshold) foot=-1;
-        else if (previousDifference < contactThreshold && difference >= contactThreshold) foot=1;
-        previousDifference=difference;
-        if (foot != 0 && foot != lastFoot && Time.time >= nextStepTime)
+        // Some run clips keep both feet at almost the same height. Fall back
+        // to actual distance travelled so those animations cannot go silent.
+        if (distance >= (speed>3.5f ? 2f : 1.45f) && Time.time >= nextStepTime)
         {
-            lastFoot=foot;
-            nextStepTime=Time.time+.18f;
-            PlayFootstep(speed);
+            distance=0f; nextStepTime=Time.time+.18f; PlayFootstep(speed);
         }
     }
     void PlayFootstep(float speed)
     {
         AudioClip clip=step;
-        if (footsteps != null && footsteps.Length > 0)
-        {
-            int index=Random.Range(0,footsteps.Length);
-            if (footsteps.Length > 1 && index==lastClip) index=(index+1)%footsteps.Length;
-            lastClip=index; clip=footsteps[index];
-        }
+        var surface=DetectFootSurface();
         bool running=speed>3.5f;
-        footstepSource.pitch=running ? Random.Range(1.04f,1.11f) : Random.Range(.96f,1.03f);
+        var choices=surface==FootSurface.Stone ? stoneSteps : surface==FootSurface.Sand ? sandSteps :
+            running && forestRunningSteps!=null && forestRunningSteps.Length>0 ? forestRunningSteps : forestSteps;
+        if (choices==null || choices.Length==0) choices=footsteps;
+        if (choices != null && choices.Length > 0)
+        {
+            int index=Random.Range(0,choices.Length);
+            if (choices.Length > 1 && index==lastClip) index=(index+1)%choices.Length;
+            lastClip=index; clip=choices[index];
+        }
+        footstepSource.pitch=running && surface==FootSurface.Forest ? Random.Range(.98f,1.04f) :
+            running ? Random.Range(1.04f,1.11f) : Random.Range(.96f,1.03f);
         footstepSource.PlayOneShot(clip,running ? .88f : .68f);
         StepsPlayed++;
+    }
+    static AudioClip[] FindFootsteps(AudioClip[] clips, params string[] names)
+    {
+        var matches=new System.Collections.Generic.List<AudioClip>();
+        if(clips!=null) foreach(var clip in clips)
+            if(clip) foreach(var name in names)
+                if(clip.name.IndexOf(name,System.StringComparison.OrdinalIgnoreCase)>=0)
+                { matches.Add(clip); break; }
+        return matches.ToArray();
+    }
+    FootSurface DetectFootSurface()
+    {
+        // The temple's walkable floors include invisible support colliders, so
+        // use the established temple boundary before checking ground materials.
+        Vector3 p=transform.position;
+        if(p.z>205f && p.x>-580f && p.x<60f) return FootSurface.Stone;
+        Vector3 feet=transform.TransformPoint(motor.center)-transform.up*(motor.height*Mathf.Abs(transform.lossyScale.y)*.5f);
+        int count=Physics.RaycastNonAlloc(feet+transform.up*.55f,-transform.up,surfaceHits,1.4f,~0,QueryTriggerInteraction.Ignore);
+        float nearest=float.PositiveInfinity; RaycastHit ground=new RaycastHit();
+        for(int i=0;i<count;i++)
+        {
+            var hit=surfaceHits[i];
+            if(!hit.collider || hit.collider.transform.IsChildOf(transform) || hit.normal.y<.35f || hit.distance>=nearest) continue;
+            nearest=hit.distance;ground=hit;
+        }
+        if(!ground.collider) return FootSurface.Forest;
+        if(ground.collider is TerrainCollider terrainCollider && terrainCollider.terrainData)
+        {
+            var data=terrainCollider.terrainData;var origin=terrainCollider.transform.position;
+            int x=Mathf.Clamp(Mathf.FloorToInt((ground.point.x-origin.x)/data.size.x*data.alphamapWidth),0,data.alphamapWidth-1);
+            int z=Mathf.Clamp(Mathf.FloorToInt((ground.point.z-origin.z)/data.size.z*data.alphamapHeight),0,data.alphamapHeight-1);
+            var weights=data.GetAlphamaps(x,z,1,1);int best=0;
+            for(int i=1;i<data.alphamapLayers;i++) if(weights[0,0,i]>weights[0,0,best]) best=i;
+            var layers=data.terrainLayers;
+            if(best<layers.Length && layers[best])
+            {
+                string name=(layers[best].name+" "+(layers[best].diffuseTexture?layers[best].diffuseTexture.name:" ")).ToLowerInvariant();
+                // Ochre is also the ordinary dirt path through the forest.
+                if(name.Contains("sand")) return FootSurface.Sand;
+            }
+            return FootSurface.Forest;
+        }
+        for(Transform part=ground.collider.transform;part;part=part.parent)
+        {
+            string name=part.name.ToLowerInvariant();
+            if(name.Contains("cave floor") || name.Contains("tunnel") || name.Contains("sand") || name.Contains("mountain collision")) return FootSurface.Sand;
+        }
+        var renderer=ground.collider.GetComponent<Renderer>();
+        if(renderer && renderer.sharedMaterial)
+        {
+            string name=renderer.sharedMaterial.name.ToLowerInvariant();
+            if(name.Contains("sand") || name.Contains("cave floor")) return FootSurface.Sand;
+        }
+        return FootSurface.Forest;
     }
     void PlayHurt()
     {
         if (!source || !hurt) return;
         source.pitch=Random.Range(.92f,1.05f); source.PlayOneShot(hurt,.95f); HurtsPlayed++;
+    }
+    void NormalizeFootsteps(AudioClip[] footsteps)
+    {
+        if (footsteps == null) return;
+        for (int i = 0; i < footsteps.Length; i++)
+        {
+            var original=footsteps[i];
+            if (!original || original.samples<=0 || original.channels<=0 || original.length>3f) continue;
+            var data=new float[original.samples*original.channels];
+            if (!original.GetData(data,0)) continue;
+            float peak=0f;
+            foreach (float value in data) peak=Mathf.Max(peak,Mathf.Abs(value));
+            if (peak<.0001f || peak>=.60f) continue;
+            float gain=Mathf.Min(24f,.60f/peak);
+            for (int sample=0;sample<data.Length;sample++) data[sample]*=gain;
+            var normalized=AudioClip.Create(original.name+" (balanced)",original.samples,original.channels,original.frequency,false);
+            normalized.SetData(data,0); footsteps[i]=normalized; normalizedFootsteps.Add(normalized);
+        }
     }
     static AudioClip MakeEffect(string label,int type)
     {
@@ -152,6 +255,7 @@ public sealed class AadthiHeroActionAudio : MonoBehaviour
     void OnDestroy()
     {
         if (health) health.onDamaged.RemoveListener(PlayHurt);
+        foreach (var clip in normalizedFootsteps) if (clip) Destroy(clip);
         if (step) Destroy(step);
         if (swing && swing.name=="Katana swing") Destroy(swing);
         if (hurt && hurt.name=="Damage impact") Destroy(hurt);

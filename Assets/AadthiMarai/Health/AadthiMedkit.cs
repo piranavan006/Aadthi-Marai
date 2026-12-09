@@ -54,11 +54,12 @@ public sealed class AadthiMedkit : MonoBehaviour
 
     public void Collect()
     {
+        bool firstClue=!HasBridgeClue;
         int gained=Mathf.Min(2,MaximumCount-Count);
         Count += gained;
         HasBridgeClue = true;
-        clueUntil = 0f;
-        ShowMessage(gained>0 ? "Collected "+gained+" medkit"+(gained==1?"":"s")+" and the bridge clue  •  C: Read clue" : "Medkits full (3/3)  •  Bridge clue collected  •  C: Read clue");
+        if(firstClue)clueUntil=Time.unscaledTime+12f;
+        ShowMessage(gained>0 ? "Collected "+gained+" medkit"+(gained==1?"":"s")+"  •  Ancient sword clue  •  C: Read clue" : "Medkits full (3/3)  •  Ancient sword clue saved  •  C: Read clue");
     }
 
     public bool TryUse()
@@ -91,14 +92,15 @@ public sealed class AadthiMedkit : MonoBehaviour
 
     void OnGUI()
     {
+        if (AadthiMarai.GuardianAI.GuardianConversationUI.HasActiveConversation) return;
         if (!hero || hero.IsDead || (health && health.IsDefeated)) return;
         if (HasBridgeClue && Time.unscaledTime < clueUntil && !AadthiGameSettings.MenuVisible)
         {
-            float w = Mathf.Min(590f, Screen.width - 30f);
-            var clueBox = new Rect((Screen.width-w)*.5f, Screen.height*.20f, w, 100f);
+            float w = Mathf.Min(760f, Screen.width - 30f);
+            var clueBox = new Rect((Screen.width-w)*.5f, Screen.height*.20f, w, 170f);
             GUI.Box(clueBox, GUIContent.none);
             var clueStyle = new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter, wordWrap=true, fontSize=16 };
-            AadthiTamilGUI.Label(clueBox, "பாலத்தின் பழங்காலக் குறிப்பு\n\nமுதலில் பகலொளி; பின் இரவு எழும்; கடைசியில் பாம்பு விழித்தெழும்.\nமீண்டும் படிக்க C அழுத்தவும்.", 16);
+            AadthiTamilGUI.Label(clueBox, "பழங்கால வாளுக்கான வழிக்குறிப்பு\nஇந்தக் குறிப்பு, காவலர்களை வெல்லத் தேவையான வாளை அடைய உதவும்.\nபாலத்தைத் திறந்து வாள் இருக்கும் இடத்தை அடையுங்கள்.\n\nமுதலில் பகலொளி; பின் இரவு எழும்; கடைசியில் பாம்பு விழித்தெழும்.\nமீண்டும் படிக்க C அழுத்தவும்.", 16);
         }
         if (Count <= 0 && Time.unscaledTime >= messageUntil) return;
         const float rightInset = 88f;

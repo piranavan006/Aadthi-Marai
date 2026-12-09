@@ -128,22 +128,42 @@ public class AadthiHeroMovement : MonoBehaviour
     }
     public bool IsZiplining { get; private set; }
     private Vector3 ziplineGrip;
+    private float ziplinePoseWeight;
+    private float ziplineRelease;
+    private ZiplineHandGrip ziplineLeftGrip,ziplineRightGrip;
+    public float ZiplineGripHeight { get; private set; } = 2.2f;
 
     public bool BeginZipline()
     {
         if (IsDead || IsZiplining || UiInputBlocked || IsKatanaBusy || swordDrawn || !motor || !motor.enabled || !(motor.isGrounded || supportedGround)) return false;
+        BindZiplineHands();
+        if(animator && animator.isHuman)
+        {
+            var upper=animator.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            var lower=animator.GetBoneTransform(HumanBodyBones.RightLowerArm);
+            var hand=animator.GetBoneTransform(HumanBodyBones.RightHand);
+            if(upper && lower && hand)
+            {
+                float armLength=Vector3.Distance(upper.position,lower.position)+Vector3.Distance(lower.position,hand.position);
+                ZiplineGripHeight=Mathf.Clamp(upper.position.y-transform.position.y+armLength*.88f+.07f,1.9f,2.65f);
+            }
+        }
+        ziplinePoseWeight=ziplineRelease=0f;
         IsZiplining = true;
         jumpPending = jumpInFlight = false; slideTimer = 0f;
         planarVelocity = velocityChange = impactVelocity = Vector3.zero; verticalSpeed = 0f;
         motor.enabled = false;
-        if (animator) { animator.SetBool("Grounded", false); animator.SetFloat("Speed", 0f); }
+        // Keep a stable torso underneath the hanging pose. The falling clip
+        // otherwise lowers the shoulders away from the fixed hand grip.
+        if (animator) { animator.SetBool("Grounded", true); animator.SetFloat("Speed", 0f); animator.CrossFadeInFixedTime("Base Layer.Human Locomotion",.12f,0); }
         return true;
     }
 
-    public void MoveZipline(Vector3 feet, Vector3 grip, Vector3 direction)
+    public void MoveZipline(Vector3 feet, Vector3 grip, Vector3 direction, float poseWeight = 1f, float release = 0f)
     {
         if (!IsZiplining || IsDead) return;
-        transform.position = feet; ziplineGrip = grip;
+        transform.position = feet; ziplineGrip = grip; ziplinePoseWeight=Mathf.Clamp01(poseWeight);
+        ziplineRelease=Mathf.Clamp01(release);
         Vector3 flat = Vector3.ProjectOnPlane(direction, Vector3.up);
         if (flat.sqrMagnitude > .001f) transform.rotation = Quaternion.LookRotation(flat);
     }
@@ -155,6 +175,11 @@ public class AadthiHeroMovement : MonoBehaviour
         if (IsDead) return;
         transform.position = landing;
         motor.enabled = true; verticalSpeed = -2f; supportedGround = false; jumpInFlight = false;
+        if(animator)
+        {
+            animator.SetBool("Grounded",true);animator.SetFloat("VerticalSpeed",0f);
+            animator.CrossFadeInFixedTime("Base Layer.Human Locomotion",.18f,0);
+        }
         var fall = GetComponent<AadthiFallDamage>(); if (fall) fall.ResetTracking();
     }
 
@@ -183,6 +208,9 @@ public class AadthiHeroMovement : MonoBehaviour
             if (parameter.name == "SlideProgress") hasSlideProgress = true;
             if (parameter.name == "JumpAirProgress") hasJumpAirProgress = true;
         }
+        // Footsteps belong to the player, even when the optional zipline
+        // encounter has not been installed or is still initializing.
+        if (!GetComponent<AadthiHeroActionAudio>()) gameObject.AddComponent<AadthiHeroActionAudio>();
     }
     private bool HasStandingRoom()
     {
@@ -718,36 +746,134 @@ public class AadthiHeroMovement : MonoBehaviour
 
     void ApplyZiplinePose()
     {
-        if (!animator || !animator.isHuman) return;
+        if (!animator || !animator.isHuman || ziplinePoseWeight<=.001f) return;
+        BindZiplineHands();
         var chest = animator.GetBoneTransform(HumanBodyBones.Chest);
-        if (chest) chest.rotation = Quaternion.AngleAxis(-7f + Mathf.Sin(Time.time * 2f) * 1.5f, transform.right) * chest.rotation;
-        AimZiplineArm(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, ziplineGrip - transform.right * .10f);
-        AimZiplineArm(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, ziplineGrip + transform.right * .10f);
+        if (chest) chest.rotation = Quaternion.AngleAxis((-5f + Mathf.Sin(Time.time * 2f) * 1.2f)*ziplinePoseWeight*(1f-ziplineRelease), transform.right) * chest.rotation;
+        float leftRelease=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.9f,ziplineRelease));
+        float rightRelease=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.1f,1f,ziplineRelease));
+        AimZiplineArm(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, ziplineGrip-transform.right*.23f,leftRelease,ziplineLeftGrip);
+        AimZiplineArm(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, ziplineGrip+transform.right*.23f,rightRelease,ziplineRightGrip);
         float sway = Mathf.Sin(Time.time * 1.8f) * 2f;
-        PoseJumpLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, 38f + sway, 48f);
-        PoseJumpLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, 34f - sway, 44f);
+        PoseHangingLeg(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, sway);
+        PoseHangingLeg(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, -sway);
     }
 
-    void AimZiplineArm(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones handBone, Vector3 target)
+    // Align each animated thigh and shin with gravity rather than adding a
+    // crouched jump pose on top of whichever airborne clip is currently playing.
+    void PoseHangingLeg(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones footBone, float sway)
+    {
+        var upper = animator.GetBoneTransform(upperBone);
+        var lower = animator.GetBoneTransform(lowerBone);
+        var foot = animator.GetBoneTransform(footBone);
+        if (!upper || !lower || !foot) return;
+        Vector3 thigh = lower.position - upper.position;
+        Vector3 shin = foot.position - lower.position;
+        if (thigh.sqrMagnitude > .0001f)
+            upper.rotation = Quaternion.Slerp(upper.rotation,Quaternion.FromToRotation(thigh, Quaternion.AngleAxis(sway, transform.right) * Vector3.down) * upper.rotation,ziplinePoseWeight*(1f-ziplineRelease));
+        shin = foot.position - lower.position;
+        if (shin.sqrMagnitude > .0001f)
+            lower.rotation = Quaternion.Slerp(lower.rotation,Quaternion.FromToRotation(shin, Quaternion.AngleAxis(6f - sway, transform.right) * Vector3.down) * lower.rotation,ziplinePoseWeight*(1f-ziplineRelease));
+    }
+
+    void BindZiplineHands()
+    {
+        if(!animator || !animator.isHuman)return;
+        if(ziplineLeftGrip==null)ziplineLeftGrip=new ZiplineHandGrip(animator,true);
+        if(ziplineRightGrip==null)ziplineRightGrip=new ZiplineHandGrip(animator,false);
+    }
+
+    // Cache palm contact and finger curl axes in the model's own hand space.
+    // The wrist stays in its animated local pose while the arm reaches.
+    sealed class ZiplineHandGrip
+    {
+        readonly bool left;
+        readonly Transform hand;
+        readonly Vector3 palmOffset;
+        readonly Transform[] fingers=new Transform[15];
+        readonly Quaternion[] neutral=new Quaternion[15];
+        readonly Vector3[] curlAxis=new Vector3[15];
+        public bool Valid {get;private set;}
+        public ZiplineHandGrip(Animator a,bool isLeft)
+        {
+            left=isLeft;hand=a.GetBoneTransform(left?HumanBodyBones.LeftHand:HumanBodyBones.RightHand);
+            var index=a.GetBoneTransform(left?HumanBodyBones.LeftIndexProximal:HumanBodyBones.RightIndexProximal);
+            var middle=a.GetBoneTransform(left?HumanBodyBones.LeftMiddleProximal:HumanBodyBones.RightMiddleProximal);
+            var little=a.GetBoneTransform(left?HumanBodyBones.LeftLittleProximal:HumanBodyBones.RightLittleProximal);
+            if(!hand || !index || !middle || !little)return;
+            Vector3 along=(middle.position-hand.position).normalized;
+            Vector3 across=Vector3.ProjectOnPlane(index.position-little.position,along).normalized;
+            Vector3 palm=Vector3.Cross(along,across).normalized*(left?-1f:1f);
+            palmOffset=Quaternion.Inverse(hand.rotation)*(Vector3.Lerp(hand.position,middle.position,.72f)+palm*.018f-hand.position);
+            var ids=left?new[]{HumanBodyBones.LeftIndexProximal,HumanBodyBones.LeftIndexIntermediate,HumanBodyBones.LeftIndexDistal,
+                HumanBodyBones.LeftMiddleProximal,HumanBodyBones.LeftMiddleIntermediate,HumanBodyBones.LeftMiddleDistal,
+                HumanBodyBones.LeftRingProximal,HumanBodyBones.LeftRingIntermediate,HumanBodyBones.LeftRingDistal,
+                HumanBodyBones.LeftLittleProximal,HumanBodyBones.LeftLittleIntermediate,HumanBodyBones.LeftLittleDistal,
+                HumanBodyBones.LeftThumbProximal,HumanBodyBones.LeftThumbIntermediate,HumanBodyBones.LeftThumbDistal}:
+                new[]{HumanBodyBones.RightIndexProximal,HumanBodyBones.RightIndexIntermediate,HumanBodyBones.RightIndexDistal,
+                HumanBodyBones.RightMiddleProximal,HumanBodyBones.RightMiddleIntermediate,HumanBodyBones.RightMiddleDistal,
+                HumanBodyBones.RightRingProximal,HumanBodyBones.RightRingIntermediate,HumanBodyBones.RightRingDistal,
+                HumanBodyBones.RightLittleProximal,HumanBodyBones.RightLittleIntermediate,HumanBodyBones.RightLittleDistal,
+                HumanBodyBones.RightThumbProximal,HumanBodyBones.RightThumbIntermediate,HumanBodyBones.RightThumbDistal};
+            for(int i=0;i<ids.Length;i++)fingers[i]=a.GetBoneTransform(ids[i]);
+            for(int i=0;i<fingers.Length;i++)if(fingers[i])
+            {
+                var joint=fingers[i];neutral[i]=joint.localRotation;
+                var next=i%3<2?fingers[i+1]:(joint.childCount>0?joint.GetChild(0):null);
+                Vector3 direction=next?next.position-joint.position:along;
+                Vector3 inward=i==12?(middle.position-joint.position).normalized:palm;
+                Vector3 axis=Vector3.Cross(direction,inward).normalized;
+                curlAxis[i]=joint.InverseTransformDirection(axis.sqrMagnitude>.001f?axis:across);
+            }
+            Valid=true;
+        }
+        public Vector3 Offset(Quaternion wrist){return wrist*palmOffset;}
+        public void Curl(float weight)
+        {
+            if(!Valid)return;
+            for(int i=0;i<fingers.Length;i++)if(fingers[i])
+            {
+                float angle=i>=12?(i==12?35f:40f):(i%3==0?75f:i%3==1?85f:40f);
+                fingers[i].localRotation=Quaternion.Slerp(fingers[i].localRotation,neutral[i]*Quaternion.AngleAxis(angle,curlAxis[i]),weight);
+            }
+        }
+    }
+
+    void AimZiplineArm(HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones handBone, Vector3 target,float release,ZiplineHandGrip grip)
     {
         var upper=animator.GetBoneTransform(upperBone); var lower=animator.GetBoneTransform(lowerBone); var hand=animator.GetBoneTransform(handBone);
         if (!upper || !lower || !hand) return;
         Vector3 shoulder=upper.position;
         float upperLength=Vector3.Distance(shoulder,lower.position), lowerLength=Vector3.Distance(lower.position,hand.position);
-        Vector3 to=target-shoulder;
-        float distance=Mathf.Clamp(to.magnitude,.001f,Mathf.Max(.001f,upperLength+lowerLength-.005f));
-        Vector3 direction=to.normalized;
-        float along=(upperLength*upperLength-lowerLength*lowerLength+distance*distance)/(2f*distance);
-        float bend=Mathf.Sqrt(Mathf.Max(0f,upperLength*upperLength-along*along));
         float side=upperBone==HumanBodyBones.LeftUpperArm ? -1f : 1f;
-        Vector3 hint=Vector3.ProjectOnPlane(-transform.forward*.5f+transform.right*side*.7f,direction).normalized;
-        if (hint.sqrMagnitude<.001f) hint=Vector3.ProjectOnPlane(transform.forward,direction).normalized;
-        Vector3 elbow=shoulder+direction*along+hint*bend;
-        Vector3 from=lower.position-shoulder;
-        if (from.sqrMagnitude>.0001f) upper.rotation=Quaternion.FromToRotation(from,elbow-shoulder)*upper.rotation;
-        from=hand.position-lower.position;
-        Vector3 handTarget=shoulder+direction*distance;
-        if (from.sqrMagnitude>.0001f) lower.rotation=Quaternion.FromToRotation(from,handTarget-lower.position)*lower.rotation;
+        Quaternion naturalHandLocal=hand.localRotation;
+        Quaternion originalUpper=upper.rotation,originalLower=lower.localRotation;
+        Vector3 relaxed=shoulder-Vector3.up*((upperLength+lowerLength)*.82f)+transform.forward*.08f+transform.right*(side*.08f);
+        // Keep the wrist aligned with its forearm. Re-solving palm contact
+        // avoids forcing a world-space hand rotation onto a bent wrist.
+        Vector3 releaseArc=transform.forward*(Mathf.Sin(release*Mathf.PI)*(upperLength+lowerLength)*.45f);
+        Vector3 palmTarget=Vector3.Lerp(target,relaxed,release)+releaseArc;
+        for(int iteration=0;iteration<5;iteration++)
+        {
+            Vector3 palmOffset=grip!=null && grip.Valid?grip.Offset(hand.rotation):Vector3.zero;
+            Vector3 to=palmTarget-palmOffset-shoulder;
+            float distance=Mathf.Clamp(to.magnitude,.001f,Mathf.Max(.001f,upperLength+lowerLength-.005f));
+            Vector3 direction=to.normalized;
+            float along=(upperLength*upperLength-lowerLength*lowerLength+distance*distance)/(2f*distance);
+            float bend=Mathf.Sqrt(Mathf.Max(0f,upperLength*upperLength-along*along));
+            Vector3 hint=Vector3.ProjectOnPlane(-transform.forward*.45f+transform.right*side*.55f,direction).normalized;
+            if(hint.sqrMagnitude<.001f)hint=Vector3.ProjectOnPlane(transform.forward,direction).normalized;
+            Vector3 elbow=shoulder+direction*along+hint*bend;
+            Vector3 from=lower.position-shoulder;
+            if(from.sqrMagnitude>.0001f)upper.rotation=Quaternion.FromToRotation(from,elbow-shoulder)*upper.rotation;
+            from=hand.position-lower.position;
+            if(from.sqrMagnitude>.0001f)lower.rotation=Quaternion.FromToRotation(from,shoulder+direction*distance-lower.position)*lower.rotation;
+            hand.localRotation=naturalHandLocal;
+        }
+        upper.rotation=Quaternion.Slerp(originalUpper,upper.rotation,ziplinePoseWeight);
+        lower.localRotation=Quaternion.Slerp(originalLower,lower.localRotation,ziplinePoseWeight);
+        hand.localRotation=naturalHandLocal;
+        if(grip!=null)grip.Curl(ziplinePoseWeight*(1f-release));
     }
 
     void ApplyTreeImpactPose()

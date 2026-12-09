@@ -8,6 +8,7 @@ using UnityEngine.InputSystem;
 public sealed class AadthiClueMuralPuzzle : MonoBehaviour
 {
     static readonly Vector3 Mechanism = new Vector3(-104f,1.18f,515.5f);
+    const float MechanismReach = 4.5f;
     static readonly Vector3[] Leaves = { new Vector3(-109.2f,1.25f,508.4f), new Vector3(-96.2f,1.28f,522.6f), new Vector3(-93.0f,1.65f,511.0f) };
     static readonly string[] Lines = { "ஓசையின் நிழல் நீண்டால் காலம் பிறக்கும்.", "உயிரின்றி நிற்கும் முதல்வன் துணையை நாடினான்.", "கண்ணுக்குப் புலப்படாததே காப்பவர் செல்வம்." };
     static readonly string[] SideClues = { "அகரத்தின் குறுகிய ஓசையை நீட்டு.", "தமிழின் முதல் மெய்யோடு இகரத்தைச் சேர்.", "ஒளிவு என்பதற்கு இணையான சொல்லை நாடு." };
@@ -15,7 +16,8 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
     static readonly string[,] Symbols = { {"ஆ","இ","ஊ","ஏ","ஓ","அ"}, {"தி","து","தே","தா","தை","தோ"}, {"ம","க","ய","வ","ந","ப"}, {"றை","லை","ரை","னை","மை","தை"}, {"●","○","◇","△","□","✕"} };
     static readonly string[,] Interpretations = { {"ஆ","இ","ஊ"}, {"த","தி","து"}, {"மரம்","மதி","மறை"} };
     static readonly int[] Scramble = {3,0,4,5,4};
-    readonly int[] rings = {3,0,4,5,4};
+    [SerializeField] int[] rings = {3,0,4,5,4};
+    [SerializeField] bool ringStatePersisted;
     readonly Transform[] ringVisuals = new Transform[5];
     readonly GameObject[] leafVisuals = new GameObject[3];
     readonly List<Material> materials = new List<Material>();
@@ -31,16 +33,59 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
     Texture2D[] paperTextures = new Texture2D[3];
     bool inspected,answerFound,notesOpen,mechanismOpen,previousBlock;
     string notice="";float noticeUntil,openProgress;
+    int ringRevealPhase,ringRevealFrame=-100;
+    float ringRevealTime,ringRevealDuration;
     [field: SerializeField] public bool Solved { get; private set; }
     public int DiscoveredCount {get {int count=0;for(int i=0;i<3;i++)if((found&(1<<i))!=0)count++;return count;}}
     public int ExhibitCount => 3;
     public bool MechanismReady => found==7 && inspected && answerFound;
     public void RestoreSolved(){found=7;inspected=answerFound=Solved=true;for(int i=0;i<5;i++)rings[i]=0;}
 
+    // The clue sequence supplies its own clock: both animations run only
+    // during their respective reveals and the puzzle state remains unchanged.
+    public void SetRevealRingAnimation(int phase,float time,float duration){
+        ringRevealPhase=phase;ringRevealTime=Mathf.Max(0f,time);
+        ringRevealDuration=Mathf.Max(.01f,duration);ringRevealFrame=Time.frameCount;
+    }
+    void UpdateRevealRing(Transform ring,int i)
+    {
+        float progress=Mathf.Clamp01(ringRevealTime/ringRevealDuration);
+        float eased=Mathf.SmoothStep(0f,1f,progress);
+        float envelope=Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(0f,.9f,ringRevealTime)) *
+            (1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(ringRevealDuration-1.5f,ringRevealDuration,ringRevealTime)));
+        bool strong=ringRevealPhase==2;
+        float angle=(i%2==0?1f:-1f)*360f*(strong?2+i%2:1+i%2)*eased;
+        float lift=envelope*(strong?(.46f+(4-i)*.23f):(.04f+(4-i)*.018f));
+        float tremor=envelope*(strong?.035f:.010f);
+        Vector3 jitter=new Vector3(Mathf.Sin(ringRevealTime*17f+i*.9f)*tremor,0f,Mathf.Cos(ringRevealTime*19f+i*1.2f)*tremor);
+        ring.position=Mechanism+Vector3.up*(.025f+i*.012f+lift)+jitter;
+        float tilt=strong?envelope*3f:envelope*.5f;
+        ring.rotation=Quaternion.Euler(Mathf.Sin(ringRevealTime*2f+i)*tilt,rings[i]*60f+angle,Mathf.Cos(ringRevealTime*2.2f+i)*tilt);
+    }
+
     void Start()
     {
         hero=FindAnyObjectByType<AadthiHeroMovement>();torches=GetComponent<AadthiCluePillarTorches>();map=FindAnyObjectByType<AadthiMapController>();
         BuildRoom();
+        ringStatePersisted=true;
+    }
+    void OnEnable()
+    {
+        // Reconnect scene objects that remain alive across an Editor script reload.
+        var root=transform.Find("Aadhi Marai Chakram and hidden leaves");
+        if(!root)return;
+        for(int i=0;i<5;i++)
+        {
+            ringVisuals[i]=root.Find("Linked ring "+(i+1));
+            if(ringVisuals[i]&&!ringStatePersisted)
+                rings[i]=Mathf.RoundToInt(ringVisuals[i].localEulerAngles.y/60f)%6;
+        }
+        ringStatePersisted=true;
+        for(int i=0;i<3;i++)
+        {
+            var leaf=root.Find("Hidden torn paper "+(i+1));
+            leafVisuals[i]=leaf?leaf.gameObject:null;
+        }
     }
     Material Mat(Color c,bool glow=false)
     {
@@ -306,7 +351,15 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
     {
         if(!hero)hero=FindAnyObjectByType<AadthiHeroMovement>();
         for(int i=0;i<3;i++)if(leafVisuals[i])leafVisuals[i].SetActive((revealed&(1<<i))!=0 && (found&(1<<i))==0);
-        for(int i=0;i<5;i++)if(ringVisuals[i]){ringVisuals[i].localRotation=Quaternion.Slerp(ringVisuals[i].localRotation,Quaternion.Euler(0,rings[i]*60f,0),Time.deltaTime*6f);var r=ringVisuals[i].GetComponent<Renderer>();if(r)r.sharedMaterial=Solved?glowMaterial:ringMaterial;}
+        bool revealActive=ringRevealPhase>0 && Time.frameCount-ringRevealFrame<=1 && ringRevealTime<ringRevealDuration;
+        for(int i=0;i<5;i++)if(ringVisuals[i]){
+            if(revealActive)UpdateRevealRing(ringVisuals[i],i);
+            else {
+                ringVisuals[i].position=Mechanism+Vector3.up*(.025f+i*.012f);
+                ringVisuals[i].localRotation=Quaternion.Slerp(ringVisuals[i].localRotation,Quaternion.Euler(0,rings[i]*60f,0),Time.deltaTime*6f);
+            }
+            var r=ringVisuals[i].GetComponent<Renderer>();if(r)r.sharedMaterial=Solved?glowMaterial:ringMaterial;
+        }
         if(lid&&Solved){openProgress=Mathf.MoveTowards(openProgress,1f,Time.deltaTime*.4f);lid.position=Mechanism+Vector3.up*(.16f-openProgress*.65f);}
         if(!hero)return;var k=Keyboard.current;if(k==null)return;
         if(notesOpen){
@@ -322,7 +375,7 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
         if(k.hKey.wasPressedThisFrame){if(found==7)InspectPoem();OpenPanel(true);return;}
         nearest=-1;float best=2.0f*2.0f;for(int i=0;i<3;i++){if((found&(1<<i))!=0)continue;var d=pos-Leaves[i];d.y=0;if(d.sqrMagnitude<best){best=d.sqrMagnitude;nearest=i;}}
         if(k.fKey.wasPressedThisFrame&&nearest>=0){int i=nearest;if((revealed&(1<<i))==0){revealed|=1<<i;Say("கிழிந்த ஓலை கிடைத்தது. [F] அழுத்தி எடுங்கள்.");}else StartCoroutine(PickUp(i));return;}
-        var delta=pos-Mechanism;delta.y=0;if(k.fKey.wasPressedThisFrame&&delta.sqrMagnitude<3.7f*3.7f&&!Solved){if(MechanismReady)OpenPanel(false);else Say("மூன்று ஓலைகளையும் தேடுங்கள்; [H] அழுத்தி கவிதையையும் மறைச்சொல்லையும் ஆராயுங்கள்.");}
+        var delta=pos-Mechanism;delta.y=0;if(k.fKey.wasPressedThisFrame&&delta.sqrMagnitude<MechanismReach*MechanismReach&&!Solved){if(MechanismReady)OpenPanel(false);else Say("மூன்று ஓலைகளையும் தேடுங்கள்; [H] அழுத்தி கவிதையையும் மறைச்சொல்லையும் ஆராயுங்கள்.");}
     }
     Texture2D CreatePaper(int part)
     {
@@ -381,7 +434,7 @@ public sealed class AadthiClueMuralPuzzle : MonoBehaviour
             var p=hero.transform.position;if(p.x>=-113f&&p.x<=-91.2f&&Mathf.Abs(p.z-515.5f)<=10.1f){
                 AadthiTamilGUI.Box(new Rect(Screen.width*.5f-280,45,560,42),found!=7?"ஓலைத் துண்டுகளைத் தேடுங்கள்  "+DiscoveredCount+" / 3  |  [H] குறிப்புகள்":!answerFound?"[H] கவிதையை இணைத்து மறைச்சொல்லைக் கண்டுபிடி":"சக்கரத்தை அமைக்கவும்  |  [H] குறிப்புகள்",16);
                 if(nearest>=0)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-260,Screen.height*.77f,520,42),((revealed&(1<<nearest))==0?"[F] "+Places[nearest]:"[F] கிழிந்த ஓலையை எடு"),16);
-                else {var d=p-Mechanism;d.y=0;if(d.sqrMagnitude<3.7f*3.7f)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-260,Screen.height*.77f,520,42),MechanismReady?"[F] ஆதி மறைச்சக்கரத்தை இயக்கு":"சக்கரம் பூட்டப்பட்டுள்ளது • ஓலைகளை ஆராயுங்கள்",16);}
+                else {var d=p-Mechanism;d.y=0;if(d.sqrMagnitude<MechanismReach*MechanismReach)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-260,Screen.height*.77f,520,42),MechanismReady?"[F] ஆதி மறைச்சக்கரத்தை இயக்கு":"சக்கரம் பூட்டப்பட்டுள்ளது • ஓலைகளை ஆராயுங்கள்",16);}
             }
         }
         if(Time.unscaledTime<noticeUntil)AadthiTamilGUI.Box(new Rect(Screen.width*.5f-330,Screen.height*.16f,660,68),notice,17);

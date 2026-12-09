@@ -18,6 +18,30 @@ public sealed class AadthiPlayerLife : MonoBehaviour
     public string StartingScenePath { get; private set; }
     public Vector3 StartingPosition { get; private set; }
     JungleHealth health;
+    static bool restartLoadingPriorityRaised;
+    static UnityEngine.ThreadPriority previousLoadingPriority;
+
+    // The death screen hides gameplay, so prioritize loading just as the
+    // main-menu adventure loader does, then restore the player's setting.
+    static void PrioritizeRestartLoading()
+    {
+        if (!restartLoadingPriorityRaised)
+        {
+            previousLoadingPriority = Application.backgroundLoadingPriority;
+            restartLoadingPriorityRaised = true;
+        }
+        SceneManager.sceneLoaded -= FinishRestartLoading;
+        SceneManager.sceneLoaded += FinishRestartLoading;
+        Application.backgroundLoadingPriority = UnityEngine.ThreadPriority.High;
+    }
+    static void FinishRestartLoading(Scene scene, LoadSceneMode mode) { RestoreRestartLoadingPriority(); }
+    static void RestoreRestartLoadingPriority()
+    {
+        SceneManager.sceneLoaded -= FinishRestartLoading;
+        if (!restartLoadingPriorityRaised) return;
+        Application.backgroundLoadingPriority = previousLoadingPriority;
+        restartLoadingPriorityRaised = false;
+    }
     void Awake()
     {
         health = GetComponent<JungleHealth>();
@@ -80,7 +104,14 @@ public sealed class AadthiPlayerLife : MonoBehaviour
         ResetAdventureAfterDeath();
         if (checkpoint) checkpoint.PrepareDeathRestart();
         int index = SceneUtility.GetBuildIndexByScenePath(StartingScenePath);
-        if (index >= 0) SceneManager.LoadSceneAsync(index, LoadSceneMode.Single);
+        if (index >= 0)
+        {
+            PrioritizeRestartLoading();
+            AsyncOperation loading = null;
+            try { loading = SceneManager.LoadSceneAsync(index, LoadSceneMode.Single); }
+            catch (System.Exception error) { RestoreRestartLoadingPriority(); Debug.LogException(error); }
+            if (loading == null) RestoreRestartLoadingPriority();
+        }
 #if UNITY_EDITOR
         else UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(StartingScenePath, new LoadSceneParameters(LoadSceneMode.Single));
 #else
